@@ -1,0 +1,29 @@
+# Local server: keep config, ignore world/jar/runtime
+server/*
+!server/README.md
+!server/start.ps1
+!server/server.properties
+!server/eula.txt.example
+!server/.gitkeep
+
+# Node
+node_modules/
+.env
+*.log
+
+# Java / Gradle (Fabric mods)
+.gradle/
+build/
+out/
+run/
+*.class
+
+# OS / editor
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
+
+# Instance backups (large, local only)
+archive/

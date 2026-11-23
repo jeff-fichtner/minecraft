@@ -1,0 +1,19 @@
+{
+	"schemaVersion": 1,
+	"id": "join-greeting",
+	"version": "${version}",
+	"name": "Join Greeting",
+	"description": "Says hello in chat when you join a world.",
+	"authors": ["Jeff Fichtner"],
+	"license": "All-Rights-Reserved",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["com.jefffichtner.joingreeting.JoinGreetingClient"]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

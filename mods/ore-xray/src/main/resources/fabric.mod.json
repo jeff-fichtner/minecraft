@@ -1,0 +1,19 @@
+{
+	"schemaVersion": 1,
+	"id": "ore-xray",
+	"version": "${version}",
+	"name": "Ore X-Ray",
+	"description": "Outlines nearby ores through walls. Toggle with the backslash key.",
+	"authors": ["Jeff Fichtner"],
+	"license": "All-Rights-Reserved",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["com.jefffichtner.orexray.OreXrayClient"]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

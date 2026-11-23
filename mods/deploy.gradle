@@ -1,0 +1,56 @@
+// Shared by every mod in this folder: `gradlew deploy` builds the mod and copies its jar into the
+// main Prism instance named in instances/main-instance.properties, replacing earlier builds of
+// the same mod.
+
+def mainInstanceFile = rootProject.file('../../instances/main-instance.properties')
+def appData = providers.environmentVariable('APPDATA')
+def modName = project.name
+def jarFile = tasks.named('jar').flatMap { it.archiveFile }
+
+tasks.register('deploy') {
+	group = 'minecraft'
+	description = 'Builds the mod and copies it into the main Prism instance.'
+	dependsOn 'jar'
+	inputs.file(mainInstanceFile)
+
+	doLast {
+		if (!mainInstanceFile.isFile()) {
+			throw new GradleException("Missing ${mainInstanceFile} (it names the main Prism instance folder)")
+		}
+		def props = new Properties()
+		mainInstanceFile.withInputStream { props.load(it) }
+		def folder = props.getProperty('folder')?.trim()
+		if (!folder) {
+			throw new GradleException("${mainInstanceFile} has no 'folder=' value")
+		}
+		if (!appData.isPresent() || appData.get().trim().isEmpty()) {
+			throw new GradleException('APPDATA is not set; cannot find the Prism instances folder')
+		}
+
+		def instanceDir = new File(appData.get(), "PrismLauncher/instances/${folder}")
+		def gameDir = ['.minecraft', 'minecraft'].collect { new File(instanceDir, it) }.find { it.isDirectory() }
+		if (gameDir == null) {
+			throw new GradleException("No game folder (.minecraft or minecraft) in ${instanceDir}")
+		}
+		def modsDir = new File(gameDir, 'mods')
+		modsDir.mkdirs()
+
+		def built = jarFile.get().asFile
+		modsDir.listFiles()
+			.findAll { it.name ==~ /${java.util.regex.Pattern.quote(modName)}-\d.*\.jar(\.disabled)?/ && it.name != built.name }
+			.each { old ->
+				if (!old.delete()) {
+					throw new GradleException("Could not remove ${old} (is the game running?)")
+				}
+				println "Removed ${old.name}"
+			}
+
+		try {
+			java.nio.file.Files.copy(built.toPath(), new File(modsDir, built.name).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+		}
+		catch (java.nio.file.FileSystemException e) {
+			throw new GradleException("Could not write ${built.name} into ${modsDir}: ${e.reason ?: e.message}. Close the game and deploy again.", e)
+		}
+		println "Deployed ${built.name} to ${modsDir}"
+	}
+}
