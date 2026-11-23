@@ -37,7 +37,6 @@ development runs in Loom's bare test client (`gradlew runClient`), not in a Pris
 
 | Mod | Folder | Status |
 |---|---|---|
-| Join Greeting | `mods/join-greeting/` | in development |
 | Ore X-Ray | `mods/ore-xray/` | in development |
 
 Status is `in development` or `ready`.

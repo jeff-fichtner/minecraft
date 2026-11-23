@@ -22,9 +22,10 @@ After deploying a mod for the first time, add it to "Our own mods" in
 [../instances/extras.md](../instances/extras.md).
 
 ## Starting a new mod
-Copy `join-greeting/`, then change: `rootProject.name` in `settings.gradle`, `id`/`name`/
-`description`/entrypoints in `src/main/resources/fabric.mod.json`, and the Java package.
-Every mod applies [deploy.gradle](deploy.gradle).
+Copy `ore-xray/` without its `build/` and `.gradle/` folders, then change: `rootProject.name` in
+`settings.gradle`, `id`/`name`/`description`/entrypoints in `src/main/resources/fabric.mod.json`,
+the lang file's folder under `src/main/resources/assets/`, and the Java package; replace its
+code and tests with the new mod's. Every mod applies [deploy.gradle](deploy.gradle).
 
 ## Versions
 `gradle.properties` holds the Minecraft, Fabric Loader, Loom and Fabric API versions. They
@@ -34,5 +35,4 @@ current set for each release.
 ## Mods here
 | Folder | What it does |
 |---|---|
-| `join-greeting/` | Says hello in chat when you join a world. Proves the build → deploy loop. |
 | `ore-xray/` | Outlines ores through walls within 64 blocks; backslash toggles. Rarest ores drawn first, at most 4000 outlines. `.\gradlew test` runs its unit tests. |
