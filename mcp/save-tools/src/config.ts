@@ -11,8 +11,8 @@ export interface Config {
   gameData: string;
 }
 
-/** What lies in a game's own folder, in a Prism instance, or in a world. */
-const GAME_FILES = ["options.txt", "instance.cfg", "level.dat"];
+/** What lies in a game's own folder, in a Prism instance, in a server's folder, or in a world. */
+const GAME_FILES = ["options.txt", "instance.cfg", "server.properties", "level.dat"];
 
 function required(name: string): string {
   const value = process.env[name];

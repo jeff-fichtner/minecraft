@@ -103,7 +103,7 @@ export async function madeUpFiles(): Promise<Record<string, Buffer>> {
   const files: Record<string, Buffer> = {
     [`${OVERWORLD_FOLDER}/region/r.0.0.mca`]: await madeUpRegion([madeUpChunk(0, 0), madeUpChunk(1, 0), { ...madeUpChunk(2, 0), Status: "minecraft:biomes" }]),
     [`${OVERWORLD_FOLDER}/region/r.1.0.mca`]: Buffer.alloc(0),
-    [`${OVERWORLD_FOLDER}/poi/r.0.0.mca`]: await madeUpRegion([{ ...version, Sections: { "1": { Valid: new Int8(1), Records: [] } } }]),
+    [`${OVERWORLD_FOLDER}/poi/r.0.0.mca`]: await madeUpRegion([{ ...version, Sections: { "1": { Valid: new Int8(1), Records: [1, 3].map((x) => ({ type: "minecraft:made_up", pos: new Int32Array([x, 16, 0]), free_tickets: new Int32(0) })) } } }]),
     "datapacks/pack.zip": Buffer.from("not a real pack"),
     "session.lock": Buffer.from("☃"),
   };
@@ -130,7 +130,7 @@ export async function madeUpWorld(t: TestContext, change: (files: Record<string,
     mkdirSync(dirname(join(world, path)), { recursive: true });
     writeFileSync(join(world, path), bytes);
   }
-  mkdirSync(config.copies);
+  mkdirSync(config.copies, { recursive: true });
   writeFileSync(config.gameData, JSON.stringify(DATA));
   return { config, world };
 }

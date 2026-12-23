@@ -1,9 +1,9 @@
 import { getTagType } from "nbtify";
 import { fullId, type GameData } from "../game-data.ts";
-import { parseValue, valueText } from "../items.ts";
 import { Refusal } from "../refusal.ts";
 import { findScore, scoreboardFile, storagePath } from "../views/progress.ts";
 import { compound, compounds, Int32, Int8, isCompound, numberOf, text, type CompoundTag, type Tag } from "../world/nbt.ts";
+import { parseValue, valueText } from "../world/snbt.ts";
 import type { World } from "../world/world.ts";
 import type { Reading } from "./reading.ts";
 
@@ -23,6 +23,8 @@ export async function setScore(world: World, data: GameData, objective: string, 
     throw new Refusal(`${objective} shows the players' ${criteria}, which the game writes over`);
   }
   const score = findScore(scoreboard, objective, holder);
+  // The game leaves the list out while it is empty; then the whole of it is new.
+  file.touch("data", "PlayerScores", ...(scoreboard.PlayerScores === undefined ? [] : [`${objective} ${holder}`]));
   if (value === null) {
     if (score === undefined) {
       throw new Refusal(`${holder} has no score in ${objective}`);
@@ -38,7 +40,6 @@ export async function setScore(world: World, data: GameData, objective: string, 
       score.Score = new Int32(value);
     }
   }
-  file.touch("data", "PlayerScores", `${objective} ${holder}`);
   return [{ what: `score of ${holder} in ${objective}`, read: async (from) => {
     const stored = findScore(compound((await scoreboardFile(from)).data.data), objective, holder);
     return stored === undefined ? null : numberOf(stored.Score) ?? 0;
@@ -51,13 +52,13 @@ export function parsePath(path: string): (string | number)[] {
     throw new Refusal(`${path} starts with a dot and no name before it`);
   }
   const parts: (string | number)[] = [];
-  const pattern = /\[(-?\d+)\]|(?:^|\.)(?:"((?:[^"\\]|\\.)*)"|([^\s."[\]{}]+))/y;
+  const pattern = /\[(-?\d+)\]|(?:^|\.)(?:("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|([^\s."'[\]{}]+))/y;
   while (pattern.lastIndex < path.length) {
     const match = pattern.exec(path);
     if (match === null) {
       throw new Refusal(`${path} isn't a path of names and list places, such as quests[0].done`);
     }
-    parts.push(match[1] !== undefined ? Number(match[1]) : match[3] ?? match[2]!.replace(/\\(.)/g, "$1"));
+    parts.push(match[1] !== undefined ? Number(match[1]) : match[3] ?? parseValue(match[2]!) as string);
   }
   if (parts.length === 0) {
     throw new Refusal("say which value in the storage: its path");
@@ -80,6 +81,9 @@ function storageOf(contents: CompoundTag, name: string): CompoundTag | undefined
 export async function setStorage(world: World, storage: string, path: string, value: string | null): Promise<Reading[]> {
   const id = fullId(storage);
   const [namespace, name] = [id.slice(0, id.indexOf(":")), id.slice(id.indexOf(":") + 1)];
+  if (!/^[a-z0-9_.-]+$/.test(namespace) || /^\.+$/.test(namespace)) {
+    throw new Refusal(`${storage} isn't the name of a storage, such as pack:progress`);
+  }
   const file = await world.file(storagePath(world, namespace));
   const root = file === undefined ? undefined : storageOf(compound(compound(file.data.data).contents), name);
   if (file === undefined || root === undefined) {
@@ -99,7 +103,7 @@ export async function setStorage(world: World, storage: string, path: string, va
     if (value === null) {
       list.splice(at, 1);
     } else {
-      const wanted = await parseValue(value);
+      const wanted = parseValue(value);
       if (getTagType(wanted) !== getTagType(list[at]!)) {
         throw new Refusal(`the values in this list are of one kind, such as ${valueText(list[at]!)}; ${value} is of another`);
       }
@@ -108,7 +112,7 @@ export async function setStorage(world: World, storage: string, path: string, va
   } else if (value === null) {
     delete (holder as CompoundTag)[last];
   } else {
-    (holder as CompoundTag)[last] = await parseValue(value);
+    (holder as CompoundTag)[last] = parseValue(value);
   }
   file.touch("data", "contents", name, ...topOf(parts));
   // Taking an entry out of a list moves the ones after it, so there the whole list is shown.

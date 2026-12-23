@@ -86,7 +86,6 @@ public class GameData
             return null;
         }
         int slots = container.getContainerSize();
-        int most = container.getMaxStackSize();
         try
         {
             container.setItem(slots - 1, new ItemStack(Items.STONE));
@@ -100,7 +99,7 @@ public class GameData
         {
             return null;
         }
-        return Map.of("slots", slots, "stack", most);
+        return Map.of("slots", slots);
     }
 
     private static <T extends Comparable<T>> List<String> names(Property<T> property)

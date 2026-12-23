@@ -4,18 +4,28 @@ import { z } from "zod";
 import { loadConfig } from "./config.ts";
 import { editWorld, listWorlds, openWorld } from "./copies.ts";
 import { fullId, GameData } from "./game-data.ts";
+import { Refusal } from "./refusal.ts";
 import { readArea, readHolders } from "./views/blocks.ts";
 import { readPlayers } from "./views/players.ts";
 import { readScores, readStorages } from "./views/progress.ts";
 import { readSettings } from "./views/settings.ts";
 import { areaOf } from "./world/area.ts";
-import { OVERWORLD } from "./world/world.ts";
+import { refuseIfOpen } from "./world/lock.ts";
+import { OVERWORLD, type World } from "./world/world.ts";
 
 const config = loadConfig();
 const gameData = GameData.load(config.gameData);
 const server = new McpServer({ name: "minecraft-save-tools", version: "0.1.0" });
 
 const answer = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 1) }] });
+
+/** Reads from a world, and gives nothing back when the game opened it meanwhile: some of it may be from before and some after. */
+async function look(folder: string, read: (world: World) => Promise<unknown>) {
+  const opened = await openWorld(config, gameData, folder);
+  const found = await read(opened);
+  refuseIfOpen(opened.folder);
+  return answer(found);
+}
 
 const world = z.string().describe("A world's folder, from list_worlds");
 const dimension = z.string().optional().describe("Such as the_nether; the overworld when left out");
@@ -29,12 +39,12 @@ server.registerTool("list_worlds", {
 server.registerTool("overview", {
   description: "A world's version, seed, spawn, difficulty, clocks, weather, rules, data packs, dimensions and players.",
   inputSchema: { world },
-}, async (args) => answer(await readSettings(await openWorld(config, gameData, args.world))));
+}, async (args) => await look(args.world, readSettings));
 
 server.registerTool("players", {
   description: "Every player of a world with place, health, food, XP, what is in each slot, and the ender chest. Slots have the names the game's item command uses.",
   inputSchema: { world },
-}, async (args) => answer(await readPlayers(await openWorld(config, gameData, args.world))));
+}, async (args) => await look(args.world, readPlayers));
 
 server.registerTool("containers", {
   description: "What holds items: chests, furnaces and the like, and entities such as chest minecarts, with what is in each slot. A loot chest nobody has opened shows its loot table instead. Each half of a double chest is listed by itself. Without corners the whole dimension is read.",
@@ -49,14 +59,19 @@ server.registerTool("containers", {
     limit: z.number().int().min(1).optional().describe("How many to list at most (200 when left out)"),
   },
 }, async (args) => {
+  if ((args.from === undefined) !== (args.to === undefined)) {
+    throw new Refusal("an area has two corners: give both from and to, or neither");
+  }
   const area = args.from === undefined || args.to === undefined ? undefined : areaOf(args.from, args.to);
-  const holders = (await readHolders(await openWorld(config, gameData, args.world), fullId(args.dimension ?? OVERWORLD), area)).filter((holder) => {
-    const held = JSON.stringify(Object.values(holder.slots));
-    return (args.kind === undefined || holder.kind.includes(args.kind))
-      && (args.holding === undefined || held.includes(args.holding))
-      && (args.empty === true || held !== "[]" || holder.unopened !== undefined);
+  return await look(args.world, async (opened) => {
+    const holders = (await readHolders(opened, fullId(args.dimension ?? OVERWORLD), area)).filter((holder) => {
+      const held = Object.values(holder.slots);
+      return (args.kind === undefined || holder.kind.includes(args.kind))
+        && (args.holding === undefined || JSON.stringify(held).includes(args.holding))
+        && (args.empty === true || held.length > 0 || holder.unopened !== undefined);
+    });
+    return { found: holders.length, holders: holders.slice(0, args.limit ?? 200) };
   });
-  return answer({ found: holders.length, holders: holders.slice(0, args.limit ?? 200) });
 });
 
 server.registerTool("area", {
@@ -69,20 +84,18 @@ server.registerTool("area", {
     block: z.string().optional().describe("Such as diamond_ore, or facing=east"),
     limit: z.number().int().min(1).optional().describe("How many places and block entities to list at most (200 when left out)"),
   },
-}, async (args) => {
-  const opened = await openWorld(config, gameData, args.world);
-  return answer(await readArea(opened, fullId(args.dimension ?? OVERWORLD), areaOf(args.from, args.to), args.block, args.limit ?? 200));
-});
+}, async (args) => await look(args.world, (opened) =>
+  readArea(opened, fullId(args.dimension ?? OVERWORLD), areaOf(args.from, args.to), args.block, args.limit ?? 200)));
 
 server.registerTool("scoreboards", {
   description: "The scoreboard's objectives, each with its criteria and the score of every holder.",
   inputSchema: { world, objective: z.string().optional().describe("Only this objective"), holder: z.string().optional().describe("Only this holder's scores") },
-}, async (args) => answer(await readScores(await openWorld(config, gameData, args.world), args.objective, args.holder)));
+}, async (args) => await look(args.world, (opened) => readScores(opened, args.objective, args.holder)));
 
 server.registerTool("storages", {
   description: "The command storages, which data packs keep their own values in, as commands write them.",
   inputSchema: { world },
-}, async (args) => answer(await readStorages(await openWorld(config, gameData, args.world))));
+}, async (args) => await look(args.world, readStorages));
 
 const item = {
   item: z.string().nullable().optional().describe("Such as diamond_sword, or null to empty the slot; left out, the item there stays"),

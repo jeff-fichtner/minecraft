@@ -1,7 +1,7 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { Config } from "./config.ts";
+import { isInside, type Config } from "./config.ts";
 import { fillBlocks, setContainerSlot } from "./edit/blocks.ts";
 import { setHealth, setPlace, setPlayerSlot, setXp, type PlaceEdit } from "./edit/player.ts";
 import { setScore, setStorage } from "./edit/progress.ts";
@@ -16,6 +16,7 @@ import { differences, isTouched } from "./world/compare.ts";
 import { eraseLight, lightPaths, needsErasing } from "./world/light.ts";
 import { isOpenInGame, LOCK, refuseIfOpen } from "./world/lock.ts";
 import { packFile, readTree, text, unpackFile, writeTree, type CompoundTag } from "./world/nbt.ts";
+import { readTreeToWrite } from "./world/unchanged.ts";
 import { OVERWORLD, World, type Path, type RegionFile } from "./world/world.ts";
 
 type InDimension = { dimension?: string | undefined };
@@ -35,6 +36,9 @@ export type Edit =
   | { edit: "storage"; storage: string; path: string; value: string | null }
   | { edit: "blocks"; from: Position; to: Position; block: string } & InDimension;
 
+/** How the folder of a copy begins while it is made. One that stays behind, from a stop halfway, is not listed. */
+const UNFINISHED = ".unfinished-";
+
 export interface WorldEntry {
   world: string;
   isCopy: boolean;
@@ -44,6 +48,7 @@ export interface WorldEntry {
 
 export function listWorlds(config: Config): WorldEntry[] {
   return [...config.worlds, config.copies].flatMap((folder) => readdirSync(folder)
+    .filter((name) => !name.startsWith(UNFINISHED))
     .map((name) => join(folder, name))
     .filter((world) => existsSync(join(world, "level.dat")))
     .map((world) => ({
@@ -137,7 +142,7 @@ async function packRegion(world: World, file: RegionFile): Promise<Buffer | unde
     if (!isChanged && !(isRelit && needsErasing(file.region.bytes(index)!))) {
       continue;
     }
-    const tree = isChanged ? chunk.tree : await readTree(file.region.bytes(index)!);
+    const tree = isChanged ? chunk.tree : await readTreeToWrite(file.region.bytes(index)!, `chunk ${index} of ${file.path}`);
     if (isRelit) {
       eraseLight(tree.data);
     }
@@ -227,13 +232,14 @@ export async function editWorld(config: Config, data: GameData, folder: string, 
   world.settings.LevelName = name;
   world.level.touch("Data", "LevelName");
 
+  world.refuseOlderParts();
   const paths = filesOf(folder);
-  mkdirSync(copyFolder);
+  const unfinished = mkdtempSync(join(config.copies, UNFINISHED));
   try {
     const written = new Set<string>();
     const regions: WrittenRegion[] = [];
     for (const file of world.files.filter(({ touched }) => touched.length > 0)) {
-      write(copyFolder, file.name, packFile(await writeTree(file.tree), readFileSync(join(folder, file.name))));
+      write(unfinished, file.name, packFile(await writeTree(file.tree), readFileSync(join(folder, file.name))));
       written.add(file.name);
     }
     for await (const file of changedRegions(world)) {
@@ -241,17 +247,20 @@ export async function editWorld(config: Config, data: GameData, folder: string, 
       if (packed === undefined) {
         continue;
       }
-      write(copyFolder, file.path, packed);
+      write(unfinished, file.path, packed);
       written.add(file.path);
       regions.push({ dimension: file.dimension, kind: file.kind, path: file.path, touched: new Map([...file.chunks].map(([index, chunk]) => [index, chunk.touched])) });
     }
     for (const path of paths.filter((entry) => !written.has(entry))) {
-      mkdirSync(dirname(join(copyFolder, path)), { recursive: true });
-      copyFileSync(join(folder, path), join(copyFolder, path));
+      mkdirSync(dirname(join(unfinished, path)), { recursive: true });
+      copyFileSync(join(folder, path), join(unfinished, path));
     }
-    return await checkCopy(world, copyFolder, paths, written, regions, readings, before, planned);
+    const checked = await checkCopy(world, unfinished, paths, written, regions, readings, before, planned);
+    newFolder(config, name);
+    renameSync(unfinished, copyFolder);
+    return { copy: copyFolder, ...checked };
   } catch (error) {
-    rmSync(copyFolder, { recursive: true });
+    rmSync(unfinished, { recursive: true });
     throw error;
   }
 }
@@ -265,6 +274,9 @@ async function valuesOf(readings: Map<string, Reading>, world: World): Promise<M
 }
 
 function write(folder: string, path: string, bytes: Buffer): void {
+  if (!isInside(join(folder, path), folder)) {
+    throw new Error(`${path} leads out of the copy`);
+  }
   mkdirSync(dirname(join(folder, path)), { recursive: true });
   writeFileSync(join(folder, path), bytes, { flag: "wx" });
 }
@@ -272,7 +284,7 @@ function write(folder: string, path: string, bytes: Buffer): void {
 async function checkCopy(
   world: World, copyFolder: string, paths: string[], written: Set<string>, regions: WrittenRegion[],
   readings: Map<string, Reading>, before: Map<string, unknown>, planned: Map<string, unknown>,
-): Promise<EditedWorld> {
+): Promise<Omit<EditedWorld, "copy">> {
   refuseIfOpen(world.folder);
   const copy = await World.open(copyFolder, world.data);
   if (!isDeepStrictEqual(filesOf(copyFolder).sort(), [...paths].sort())) {
@@ -297,5 +309,5 @@ async function checkCopy(
   }
   const changes = [...readings.keys()].map((what) => ({ what, from: before.get(what), to: after.get(what) }));
   changes.push({ what: "the world's name", from: text((await World.open(world.folder, world.data)).settings.LevelName), to: text(copy.settings.LevelName) });
-  return { copy: copyFolder, changes, filesChanged: [...written], chunksChanged, filesUnchanged: same.length };
+  return { changes, filesChanged: [...written], chunksChanged, filesUnchanged: same.length };
 }

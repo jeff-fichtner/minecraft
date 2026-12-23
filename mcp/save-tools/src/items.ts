@@ -1,7 +1,7 @@
-import { NBTData } from "nbtify";
 import { fullId, type GameData } from "./game-data.ts";
 import { Refusal } from "./refusal.ts";
-import { compound, Int32, isCompound, numberOf, parse, plain, readTree, stringify, text, writeTree, type CompoundTag, type Tag } from "./world/nbt.ts";
+import { compound, Int32, isCompound, numberOf, text, type CompoundTag } from "./world/nbt.ts";
+import { parseValue, valueText } from "./world/snbt.ts";
 
 /** What an edit says a slot is to hold. */
 export interface ItemEdit {
@@ -12,51 +12,17 @@ export interface ItemEdit {
   components?: string | null | undefined;
 }
 
-const BITS: Record<string, bigint> = { b: 8n, s: 16n, "": 32n, l: 64n };
-
-/** The parser cuts a whole number that is too large for its kind down to size; the game refuses it. */
-function refuseLargeNumbers(value: string): void {
-  const unquoted = value.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, "\"\"");
-  for (const [number, digits, kind] of unquoted.matchAll(/(?<![\w.+-])([+-]?\d+)([bsl]?)(?![\w.+-])/gi)) {
-    const bits = BITS[kind!.toLowerCase()]!;
-    if (BigInt.asIntN(Number(bits), BigInt(digits!)) !== BigInt(digits!)) {
-      throw new Refusal(`${number} is too large for its kind of number`);
-    }
-  }
-}
-
-/** Reads a value as commands write it, such as `5`, `"text"` or `{levels:{sharpness:5}}`. */
-export async function parseValue(value: string): Promise<Tag> {
-  let parsed: CompoundTag;
-  let stored: CompoundTag;
-  try {
-    parsed = parse<CompoundTag>(`{value:${value}\n,end:1b}`);
-    stored = (await readTree(await writeTree(new NBTData<CompoundTag>(parsed, { rootName: "", endian: "big" })))).data;
-  } catch (error) {
-    throw new Refusal(`${value} isn't a value as commands write it: ${(error as Error).message}`);
-  }
-  if (Object.keys(parsed).join() !== "value,end") {
-    throw new Refusal(`${value} is more than one value`);
-  }
-  refuseLargeNumbers(value);
-  return stored.value!;
-}
-
-/** A value as commands write it. */
-export function valueText(tag: Tag): string {
-  return stringify({ value: tag }).slice("{value:".length, -1);
-}
-
+/** A stack as an answer shows it, its components as commands write them. */
 export function readItem(stack: CompoundTag | undefined): unknown {
   if (stack === undefined || text(stack.id) === undefined) {
     return null;
   }
   const count = numberOf(stack.count) ?? 1;
-  return stack.components === undefined ? { item: stack.id, count } : { item: stack.id, count, components: plain(stack.components) };
+  return stack.components === undefined ? { item: stack.id, count } : { item: stack.id, count, components: valueText(stack.components) };
 }
 
 /** The stack an edit makes of what is there, or undefined for an empty slot. */
-export async function changedStack(there: CompoundTag | undefined, edit: ItemEdit, data: GameData): Promise<CompoundTag | undefined> {
+export function changedStack(there: CompoundTag | undefined, edit: ItemEdit, data: GameData): CompoundTag | undefined {
   if (edit.item === undefined && edit.count === undefined && edit.components === undefined) {
     throw new Refusal("say what is to change: item, count or components");
   }
@@ -76,7 +42,7 @@ export async function changedStack(there: CompoundTag | undefined, edit: ItemEdi
   if (edit.components === null) {
     delete stack.components;
   } else if (edit.components !== undefined) {
-    stack.components = await readComponents(edit.components, data);
+    stack.components = readComponents(edit.components, data);
   }
   const id = text(stack.id)!;
   const most = numberOf(compound(stack.components)["minecraft:max_stack_size"]) ?? data.mostInSlot(id);
@@ -87,8 +53,8 @@ export async function changedStack(there: CompoundTag | undefined, edit: ItemEdi
   return stack;
 }
 
-async function readComponents(value: string, data: GameData): Promise<CompoundTag> {
-  const tag = await parseValue(value);
+function readComponents(value: string, data: GameData): CompoundTag {
+  const tag = parseValue(value);
   if (!isCompound(tag)) {
     throw new Refusal("components are written as {name:value}, such as {enchantments:{sharpness:5}}");
   }

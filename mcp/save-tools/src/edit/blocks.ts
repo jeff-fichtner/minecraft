@@ -2,14 +2,11 @@ import type { GameData } from "../game-data.ts";
 import { changedStack, readItem, type ItemEdit } from "../items.ts";
 import { Refusal } from "../refusal.ts";
 import { countBlocks, FULL, requiredBlock } from "../views/blocks.ts";
-import { chunksOf, indexesIn, isInArea, positionOf, type Area } from "../world/area.ts";
-import { blockAt, blockEntityAt, sectionAt, setBlocks, type Position } from "../world/blocks.ts";
-import { compound, compounds, Int32, Int8, numberOf, text, type CompoundTag } from "../world/nbt.ts";
+import { chunksOf, indexesIn, isInArea, positionOf, refuseLargeArea, type Area } from "../world/area.ts";
+import { blockAt, blockEntityAt, readBlocks, sectionAt, setBlocks, type Position } from "../world/blocks.ts";
+import { compound, compounds, Int32, Int8, numberOf, numbers, text, type CompoundTag } from "../world/nbt.ts";
 import type { Tree, World } from "../world/world.ts";
 import type { Reading } from "./reading.ts";
-
-/** Every changed chunk is held in memory until the copy is written. */
-const MOST_CHUNKS = 1024;
 
 const key = ({ x, y, z }: Position) => `${x},${y},${z}`;
 
@@ -45,7 +42,7 @@ export async function setContainerSlot(world: World, data: GameData, dimension: 
   chunk.touch("block_entities", key(at), "Items", ...(holder.Items === undefined ? [] : [`Slot${slot}`]));
   const items = compounds(holder.Items);
   const { Slot: _, ...there } = items.find((stack) => numberOf(stack.Slot) === slot) ?? {};
-  const stack = await changedStack(Object.keys(there).length === 0 ? undefined : there, edit, data);
+  const stack = changedStack(Object.keys(there).length === 0 ? undefined : there, edit, data);
   const others = items.filter((entry) => numberOf(entry.Slot) !== slot);
   holder.Items = [...others, ...(stack === undefined ? [] : [{ Slot: new Int8(slot), ...stack }])]
     .sort((a, b) => numberOf(a.Slot)! - numberOf(b.Slot)!);
@@ -55,13 +52,22 @@ export async function setContainerSlot(world: World, data: GameData, dimension: 
   } }];
 }
 
-/** Tells the game to look again for workstations, beds and the like in a part of a chunk; it keeps who has claimed what. */
-async function recheckPointsOfInterest(world: World, dimension: string, x: number, sectionY: number, z: number): Promise<void> {
+/**
+ * Tells the game to look again for workstations, beds and the like in a part of a chunk. It keeps the kind and the claims of
+ * every place it has on record, so the places where another block now stands are taken off it.
+ */
+async function recheckPointsOfInterest(world: World, dimension: string, x: number, sectionY: number, z: number, replaced: Set<string>): Promise<void> {
   const file = await world.chunk(dimension, "poi", x, z);
   const section = compound(file?.data.Sections)[String(sectionY)];
   if (file !== undefined && section !== undefined) {
     compound(section).Valid = new Int8(0);
     file.touch("Sections", String(sectionY), "Valid");
+    const records = compounds(compound(section).Records);
+    const kept = records.filter((record) => !replaced.has(numbers(record.pos).join()));
+    if (kept.length < records.length) {
+      compound(section).Records = kept;
+      file.touch("Sections", String(sectionY), "Records");
+    }
   }
 }
 
@@ -86,11 +92,8 @@ function changeBlockEntities(chunk: Tree, data: GameData, name: string, area: Ar
 /** Fills an area with one block. */
 export async function fillBlocks(world: World, data: GameData, dimension: string, area: Area, block: string): Promise<Reading[]> {
   const state = data.parseBlock(block);
-  const places = [...chunksOf(area)];
-  if (places.length > MOST_CHUNKS) {
-    throw new Refusal(`the area lies in ${places.length} chunks; one edit changes at most ${MOST_CHUNKS}`);
-  }
-  for (const { x, z } of places) {
+  refuseLargeArea(area);
+  for (const { x, z } of chunksOf(area)) {
     const chunk = await world.chunk(dimension, "region", x, z);
     if (chunk === undefined || text(chunk.data.Status) !== FULL) {
       throw new Refusal(`the world hasn't made the chunk at ${x * 16}, ${z * 16} in ${dimension} yet, and would make it over the blocks`);
@@ -103,8 +106,10 @@ export async function fillBlocks(world: World, data: GameData, dimension: string
     const positions = sections.flatMap(({ sectionY, indexes }) => indexes.map((index) => positionOf(index, x, sectionY, z)));
     changeBlockEntities(chunk, data, state.name, area, positions);
     for (const { sectionY, section, indexes } of sections) {
+      const { palette, places } = readBlocks(section!, data);
+      const replaced = indexes.filter((index) => palette[places[index]!]!.name !== state.name).map((index) => key(positionOf(index, x, sectionY, z)));
       setBlocks(chunk, section!, indexes, state, data);
-      await recheckPointsOfInterest(world, dimension, x, sectionY, z);
+      await recheckPointsOfInterest(world, dimension, x, sectionY, z, new Set(replaced));
     }
     delete chunk.data.Heightmaps;
     chunk.touch("Heightmaps");

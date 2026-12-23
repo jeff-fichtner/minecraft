@@ -23,6 +23,7 @@ test("the server lists, reads and edits worlds, and says why it refuses", async 
   assert.equal(JSON.parse((await call("overview", { world })).text).difficulty, "easy");
   assert.equal(JSON.parse((await call("players", { world })).text).length, 1);
   assert.equal(JSON.parse((await call("containers", { world, holding: "stick" })).text).found, 3);
+  assert.match((await call("containers", { world, from: { x: 0, y: 0, z: 0 } })).text, /both from and to/);
   const corner = { x: 1, y: 16, z: 0 };
   assert.equal(JSON.parse((await call("area", { world, from: corner, to: corner, block: "chest" })).text).found.length, 1);
   assert.equal(JSON.parse((await call("scoreboards", { world })).text).length, 2);

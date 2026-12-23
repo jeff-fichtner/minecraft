@@ -1,5 +1,5 @@
 import { Refusal } from "../refusal.ts";
-import { chunksOf, indexesIn, isInArea, positionOf, type Area } from "../world/area.ts";
+import { chunksOf, countChunks, indexesIn, isInArea, positionOf, refuseLargeArea, type Area } from "../world/area.ts";
 import { blockAt, blockText, readBlocks, type Position } from "../world/blocks.ts";
 import { compound, compounds, isCompound, numberOf, numbers, plain, readTree, text, uuidText, type CompoundTag } from "../world/nbt.ts";
 import type { World } from "../world/world.ts";
@@ -65,7 +65,8 @@ async function findBlocks(world: World, dimension: string, area: Area, wanted: s
 
 export async function readArea(world: World, dimension: string, area: Area, block: string | undefined, most: number): Promise<unknown> {
   const blockEntities: unknown[] = [];
-  let missing = [...chunksOf(area)].length;
+  refuseLargeArea(area);
+  let missing = countChunks(area);
   for await (const { chunk } of fullChunks(world, dimension, area)) {
     missing -= 1;
     blockEntities.push(...compounds(chunk.block_entities).filter((entity) => isInArea(area, place(entity))).map(plain));

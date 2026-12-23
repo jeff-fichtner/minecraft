@@ -1,5 +1,5 @@
-import { valueText } from "../items.ts";
 import { compound, compounds, numberOf, plain, text, type CompoundTag } from "../world/nbt.ts";
+import { valueText } from "../world/snbt.ts";
 import type { Tree, World } from "../world/world.ts";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";

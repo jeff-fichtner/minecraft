@@ -43,6 +43,9 @@ export interface RegionFile {
   chunks: Map<number, Tree>;
 }
 
+/** Minecraft 1.21.7, the oldest version whose worlds these tools were tried on. */
+const OLDEST = 4438;
+
 const OLDER_DIMENSIONS: Record<string, string> = { "minecraft:overworld": "", "minecraft:the_nether": "DIM-1", "minecraft:the_end": "DIM1" };
 
 export const OVERWORLD = "minecraft:overworld";
@@ -76,7 +79,11 @@ export class World {
     if (!existsSync(file)) {
       throw new Refusal(`${folder} is not a world: it has no level.dat`);
     }
-    return new World(folder, new Tree("level.dat", await readTreeToWrite(unpackFile(readFileSync(file)), "level.dat")), data);
+    const world = new World(folder, new Tree("level.dat", await readTreeToWrite(unpackFile(readFileSync(file)), "level.dat")), data);
+    if (world.dataVersion < OLDEST) {
+      throw new Refusal(`${world.name} is from Minecraft ${world.version}; worlds from before 1.21.7 keep things in forms these tools don't read`);
+    }
+    return world;
   }
 
   get name(): string {
@@ -107,6 +114,19 @@ export class World {
 
   get regions(): RegionFile[] {
     return [...this.#regions.values()].filter((file) => file !== undefined);
+  }
+
+  /**
+   * Refuses edits in what an older version stored: a world that was updated keeps old players and chunks as they were until
+   * they are loaded, and the game would change the edited form once more.
+   */
+  refuseOlderParts(): void {
+    const parts = [...this.files.filter((file) => file !== this.level), ...this.regions.flatMap(({ chunks }) => [...chunks.values()])];
+    for (const { name, data, touched } of parts) {
+      if (touched.length > 0 && numberOf(data.DataVersion) !== this.data.dataVersion) {
+        throw new Refusal(`${name} still holds what the edit changes as another Minecraft version stored it; load that part in the game first`);
+      }
+    }
   }
 
   /** A .dat file, by its path from the world's folder. */

@@ -32,7 +32,7 @@ starts the MCP server on standard input and output.
 | `storages` | Command storages, where data packs keep their own values |
 | `edit_world` | Makes one or more edits in a copy of a world |
 
-Worlds from before Minecraft 26 are read too. Only worlds of the version the game data is from are edited.
+Worlds from Minecraft 1.21.7 on are read; older ones keep things in other forms and are refused. Only worlds of the version the game data is from are edited.
 
 `edit_world` takes a list of edits. When one can't be made there is no copy, and the answer says why.
 
@@ -48,7 +48,11 @@ Worlds from before Minecraft 26 are read too. Only worlds of the version the gam
 
 The copy gets the name it is given, both for its folder and in the game's list of worlds. To play it, move it into an
 instance's `saves` folder. Before the answer it is read back: every file no edit touches has to be the same bytes, and in the
-others nothing may differ but what the edits said they touch. Otherwise the copy is taken away again.
+others nothing may differ but what the edits said they touch. Otherwise the copy is taken away again. Until it is complete its
+folder is called `.unfinished-` and some letters; one that stays behind was stopped halfway and can be deleted.
+
+Values for `storage` and for an item's components are written as in the game's commands, such as `{damage:5}` or `[I;1,2]`.
+Numbers in hexadecimal, in binary or with underscores, and lists of unlike values, are refused.
 
 ## What an edit doesn't do
 
@@ -70,7 +74,9 @@ These are refused:
 - Moving a player who rides something or lies in a bed, and healing a dead one.
 - A score the game itself writes, such as one that shows health.
 - A command storage or an objective that isn't there: the pack makes those.
-- A chunk of over 1 MB, which the game keeps in a file of its own, and chunks packed with LZ4, which are not read either.
+- Players and chunks that an updated world still keeps as an older version stored them, until the game has loaded them.
+- A chunk of over 1 MB, which the game keeps in a file of its own, and chunks packed with LZ4, which are not read either. As a
+  block edit clears the light of a whole dimension, one such chunk stops block edits anywhere in it.
 
 ## How a world is read
 
@@ -81,6 +87,7 @@ wouldn't come back the same when written unchanged is not used.
 - `src/world/world.ts`: where a world keeps what, in the form of Minecraft 26 and the one before it.
 - `src/world/blocks.ts`: the blocks of a chunk. From Minecraft 26.3 on, a block whose properties all have their default is
   stored by its name alone.
+- `src/world/snbt.ts`: values as commands write them.
 - `src/world/light.ts`: taking light away for the game to work out again.
 - `src/world/compare.ts`, `src/world/unchanged.ts`: what differs between two trees of values, and whether one comes back the
   same.

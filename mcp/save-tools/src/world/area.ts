@@ -23,6 +23,21 @@ export function isInArea({ from, to }: Area, { x, y, z }: Position): boolean {
   return x >= from.x && x <= to.x && y >= from.y && y <= to.y && z >= from.z && z <= to.z;
 }
 
+/** All of an area's chunks may be held in memory at once. */
+const MOST_CHUNKS = 1024;
+
+/** How many chunks an area lies in. */
+export function countChunks({ from, to }: Area): number {
+  return ((to.x >> 4) - (from.x >> 4) + 1) * ((to.z >> 4) - (from.z >> 4) + 1);
+}
+
+export function refuseLargeArea(area: Area): void {
+  const count = countChunks(area);
+  if (count > MOST_CHUNKS) {
+    throw new Refusal(`the area lies in ${count} chunks; take at most ${MOST_CHUNKS} at a time`);
+  }
+}
+
 /** The chunks an area lies in. */
 export function* chunksOf({ from, to }: Area): Generator<{ x: number; z: number }> {
   for (let z = from.z >> 4; z <= to.z >> 4; z += 1) {

@@ -27,14 +27,16 @@ export async function setPlayerSlot(world: World, data: GameData, id: string | u
   const file = await playerFile(world, id);
   const player = file.data;
   const { Slot: _, ...there } = stackIn(player, place) ?? {};
-  const stack = await changedStack(Object.keys(there).length === 0 ? undefined : there, edit, data);
+  const stack = changedStack(Object.keys(there).length === 0 ? undefined : there, edit, data);
+  // The game leaves out a list or compound that is empty; then the whole of it is new.
+  const hadList = player["equipment" in place ? "equipment" : place.list] !== undefined;
   if ("equipment" in place) {
     const { [place.equipment]: __, ...others } = compound(player.equipment);
     player.equipment = stack === undefined ? others : { ...others, [place.equipment]: stack };
-    file.touch("equipment", place.equipment);
+    file.touch(...hadList ? ["equipment", place.equipment] : ["equipment"]);
   } else {
     player[place.list] = putInList(compounds(player[place.list]), place.slot, stack);
-    file.touch(place.list, `Slot${place.slot}`);
+    file.touch(...hadList ? [place.list, `Slot${place.slot}`] : [place.list]);
   }
   return [reading(slot, id, (from) => readItem(stackIn(from, place)))];
 }

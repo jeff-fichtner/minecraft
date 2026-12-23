@@ -1,7 +1,7 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import { Float32, Int16, Int32, Int8, NBTData, read, write, type CompoundTag, type ListTag, type Tag } from "nbtify";
 
-export { Float32, Int16, Int32, Int8, parse, stringify, type CompoundTag, type ListTag, type Tag } from "nbtify";
+export { Float32, Int16, Int32, Int8, type CompoundTag, type ListTag, type Tag } from "nbtify";
 
 const GZIP = 0x1f;
 

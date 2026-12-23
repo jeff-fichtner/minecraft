@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gzipSync } from "node:zlib";
 import { Refusal } from "../src/refusal.ts";
 import { readArea, readHolders } from "../src/views/blocks.ts";
 import { readPlayers } from "../src/views/players.ts";
@@ -8,7 +9,7 @@ import { readScores, readStorages } from "../src/views/progress.ts";
 import { readSettings } from "../src/views/settings.ts";
 import { areaOf } from "../src/world/area.ts";
 import { differences } from "../src/world/compare.ts";
-import { Int32, Int8, readTree, unpackFile, type Tag } from "../src/world/nbt.ts";
+import { Int32, Int8, readTree, unpackFile, writeTree, type CompoundTag, type Tag } from "../src/world/nbt.ts";
 import { Region } from "../src/world/region.ts";
 import { comesBack } from "../src/world/unchanged.ts";
 import { OVERWORLD, World } from "../src/world/world.ts";
@@ -86,7 +87,7 @@ test("a player shows place, health, XP and slots by the game's names", async (t)
   assert.deepEqual([player!.health, player!.mostHealth, player!.xp], [20, 20, { level: 3, progress: 0.25 }]);
   assert.deepEqual(player!.slots, {
     "hotbar.0": { item: "minecraft:stick", count: 6 },
-    "inventory.0": { item: "minecraft:sword", count: 1, components: { "minecraft:damage": 4 } },
+    "inventory.0": { item: "minecraft:sword", count: 1, components: "{\"minecraft:damage\":4}" },
     "armor.head": { item: "minecraft:sword", count: 1 },
   });
 });
@@ -106,6 +107,7 @@ test("an area counts blocks with the properties their stored form leaves out", a
   const read = await readArea(await World.open(world, DATA), OVERWORLD, area, "lit=true", 1) as Record<string, unknown>;
   assert.deepEqual(read.blocks, { "minecraft:stone": 32, "minecraft:air": 26, "minecraft:chest[facing=north]": 4, "minecraft:sign": 2 });
   assert.deepEqual(read.found, []);
+  await assert.rejects(readArea(await World.open(world, DATA), OVERWORLD, areaOf({ x: -30_000_000, y: 0, z: -30_000_000 }, { x: 30_000_000, y: 0, z: 30_000_000 }), undefined, 1), /take at most 1024/);
   assert.equal((read.blockEntities as unknown[]).length, 1);
   assert.equal(read.blockEntitiesLeftOut, 5);
   assert.equal(read.chunksNotMadeYet, 1);
@@ -116,11 +118,19 @@ test("scores that are 0 are shown, and storages keep the kind of each number", a
   const opened = await World.open(world, DATA);
   const [quests] = await readScores(opened, "quests", undefined) as { scores: unknown }[];
   assert.deepEqual(quests!.scores, { Steve: 3, Alex: 0 });
-  assert.deepEqual(await readStorages(opened), { "pack:progress": "{level:5l,quests:[{done:0b},{done:0b}],\"odd name\":{1:1b,a:2b}}" });
+  assert.deepEqual(await readStorages(opened), { "pack:progress": "{level:5L,quests:[{done:0b},{done:0b}],\"odd name\":{\"1\":1b,a:2b}}" });
 });
 
 test("a folder without level.dat is no world", async (t) => {
   const { config } = await madeUpWorld(t);
   await assert.rejects(World.open(config.copies, DATA), /no level\.dat/);
   await assert.rejects(World.open(join(config.copies, "none"), DATA), Refusal);
+});
+
+test("a world from before 1.21.7 is refused", async (t) => {
+  const level = await readTree(unpackFile((await madeUpFiles())["level.dat"]!));
+  (level.data.Data as CompoundTag).DataVersion = new Int32(4437);
+  const packed = gzipSync(await writeTree(level));
+  const { world } = await madeUpWorld(t, (files) => { files["level.dat"] = packed; });
+  await assert.rejects(World.open(world, DATA), /worlds from before 1\.21\.7/);
 });

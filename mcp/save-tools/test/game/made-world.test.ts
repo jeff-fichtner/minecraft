@@ -26,7 +26,7 @@ test("each edit is what the game reads in the copy", async (t) => {
     for (const command of [
       "forceload add 0 0 79 79", "difficulty normal",
       `setblock 5 ${FLOOR} 5 chest`, `item replace block 5 ${FLOOR} 5 container.3 with diamond 5`,
-      `setblock 7 ${FLOOR} 5 furnace`, `setblock 9 ${FLOOR} 5 lectern`, `setblock 11 ${FLOOR} 5 barrel{LootTable:"minecraft:chests/simple_dungeon"}`,
+      `setblock 7 ${FLOOR} 5 furnace`, `setblock 9 ${FLOOR} 5 lectern`, `setblock 3 ${FLOOR} 12 lectern`, `setblock 11 ${FLOOR} 5 barrel{LootTable:"minecraft:chests/simple_dungeon"}`,
       `setblock 31 ${FLOOR + 1} 40 glowstone`, `setblock 13 ${FLOOR} 5 chest`, `item replace block 13 ${FLOOR} 5 container.0 with stick 3`,
       "scoreboard objectives add quests dummy", "scoreboard players set Steve quests 3", "scoreboard players set Alex quests 9",
       "data modify storage pack:progress quests set value [{name:\"first\",done:0b},{name:\"second\",done:0b}]", "data modify storage pack:progress level set value 5L",
@@ -66,6 +66,7 @@ test("each edit is what the game reads in the copy", async (t) => {
     { edit: "storage", storage: "pack:progress", path: "level", value: "9L" },
     { edit: "blocks", from: { x: 31, y: FLOOR + 1, z: 40 }, to: { x: 31, y: FLOOR + 1, z: 40 }, block: "air" },
     { edit: "blocks", from: { x: 9, y: FLOOR, z: 5 }, to: { x: 9, y: FLOOR, z: 5 }, block: "stone" },
+    { edit: "blocks", from: { x: 3, y: FLOOR, z: 12 }, to: { x: 3, y: FLOOR, z: 12 }, block: "composter" },
     { edit: "blocks", from: { x: 13, y: FLOOR, z: 5 }, to: { x: 13, y: FLOOR, z: 5 }, block: "gold_block" },
     { edit: "blocks", from: { x: 60, y: FLOOR, z: 60 }, to: { x: 60, y: FLOOR, z: 60 }, block: "lectern[facing=east]" },
     { edit: "blocks", from: { x: 20, y: FLOOR + 10, z: 10 }, to: { x: 34, y: FLOOR + 20, z: 18 }, block: "oak_stairs[facing=west,half=top]" },
@@ -105,8 +106,9 @@ test("each edit is what the game reads in the copy", async (t) => {
     await expect(`data get block 13 ${FLOOR} 5`, /not a block entity/);
     await expect(`execute if block 60 ${FLOOR} 60 lectern[facing=east]`, /Test passed/);
     await expect(`fill 20 ${FLOOR + 10} 10 34 ${FLOOR + 20} 18 air replace oak_stairs[facing=west,half=top]`, /filled 1485 block/);
-    // Workstations: the one taken away is forgotten and the new one is known.
+    // Workstations: the ones taken away are forgotten, the new ones known, and one that replaces another is known as what it is.
     await expect(`execute positioned 9 ${FLOOR} 5 run locate poi minecraft:librarian`, /\[60, ~, 60\]/);
+    await expect(`execute positioned 9 ${FLOOR} 5 run locate poi minecraft:farmer`, /\[3, ~, 12\]/);
     // Heights: the glowstone is the highest block in its column.
     await expect("execute positioned 47 0 24 positioned over world_surface if block ~ ~-1 ~ glowstone", /Test passed/);
     await expect("execute positioned 31 0 40 positioned over world_surface if block ~ ~-1 ~ grass_block", /Test passed/);

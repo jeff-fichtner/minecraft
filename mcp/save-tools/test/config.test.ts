@@ -48,9 +48,11 @@ test("copies don't go where worlds or the game are", async (t) => {
   symlinkSync(join(folder, "saves"), join(folder, "link"), "junction");
   set("MINECRAFT_WORLD_COPIES", join(folder, "link"));
   assert.throws(loadConfig, /in a folder worlds are read from/);
-  const inside = join(folder, "game", "saves");
-  mkdirSync(inside, { recursive: true });
-  writeFileSync(join(folder, "game", "options.txt"), "");
-  set("MINECRAFT_WORLD_COPIES", inside);
-  assert.throws(loadConfig, /in a game's own folder or in a world/);
+  for (const file of ["options.txt", "instance.cfg", "server.properties"]) {
+    const inside = join(folder, file.slice(0, 3), "saves");
+    mkdirSync(inside, { recursive: true });
+    writeFileSync(join(inside, "..", file), "");
+    set("MINECRAFT_WORLD_COPIES", inside);
+    assert.throws(loadConfig, /in a game's own folder or in a world/);
+  }
 });
