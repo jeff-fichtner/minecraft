@@ -9,7 +9,7 @@ export async function setRule(world: World, data: GameData, name: string, value:
   const id = fullId(name);
   const rule = Object.hasOwn(data.rules, id) ? data.rules[id]! : undefined;
   if (rule === undefined) {
-    throw new Refusal(`Minecraft ${data.version} has no rule ${id}; the rules view lists them`);
+    throw new Refusal(`Minecraft ${data.version} has no rule ${id}; overview lists them`);
   }
   if (rule.type === "boolean" ? typeof value !== "boolean" : !Number.isInteger(value)) {
     throw new Refusal(`${id} takes ${rule.type === "boolean" ? "true or false" : "a whole number"}, not ${value}`);

@@ -7,7 +7,12 @@
   "scripts": {
     "start": "node src/server.ts",
     "typecheck": "tsc --noEmit",
-    "game-data": "node scripts/game-data.ts"
+    "game-data": "node scripts/game-data.ts",
+    "test": "node --test test/*.test.ts",
+    "test:real": "node --env-file=.env --test --test-concurrency=4 test/real/*.test.ts",
+    "test:game": "node --env-file=.env --test --test-concurrency=1 test/game/*.test.ts",
+    "check": "npm run typecheck && npm test",
+    "check:all": "npm run check && npm run test:real && npm run test:game"
   },
   "engines": {
     "node": ">=24"

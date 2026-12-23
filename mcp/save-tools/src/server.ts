@@ -37,7 +37,7 @@ server.registerTool("players", {
 }, async (args) => answer(await readPlayers(await openWorld(config, gameData, args.world))));
 
 server.registerTool("containers", {
-  description: "What holds items: chests, furnaces and the like, and entities such as chest minecarts, with what is in each slot. A loot chest nobody has opened shows its loot table instead. Each half of a double chest is listed by itself. Without corners the whole dimension is read, which takes about a minute in a large world.",
+  description: "What holds items: chests, furnaces and the like, and entities such as chest minecarts, with what is in each slot. A loot chest nobody has opened shows its loot table instead. Each half of a double chest is listed by itself. Without corners the whole dimension is read.",
   inputSchema: {
     world,
     dimension,

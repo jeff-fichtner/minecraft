@@ -95,6 +95,11 @@ export class World {
     return text(compound(this.settings.Version).Name) ?? `data version ${this.dataVersion}`;
   }
 
+  /** Only worlds of the version the game data is from are edited: another version may keep the same thing in another form. */
+  get canBeEdited(): boolean {
+    return this.isCurrentLayout && this.dataVersion === this.data.dataVersion;
+  }
+
   /** The files read so far, for writing them again. */
   get files(): Tree[] {
     return [...this.#files.values()].filter((file) => file !== undefined);

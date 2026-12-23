@@ -58,7 +58,7 @@ export async function readSettings(world: World): Promise<unknown> {
     name: text(settings.LevelName),
     version: world.version,
     dataVersion: world.dataVersion,
-    canBeEdited: world.isCurrentLayout,
+    canBeEdited: world.canBeEdited,
     lastPlayed: new Date(numberOf(settings.LastPlayed) ?? 0).toISOString(),
     seed: String((await world.generation()).seed ?? ""),
     gameMode: ["survival", "creative", "adventure", "spectator"][numberOf(settings.GameType) ?? -1],

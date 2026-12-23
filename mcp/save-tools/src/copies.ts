@@ -110,7 +110,7 @@ interface WrittenRegion extends Pick<RegionFile, "dimension" | "kind" | "path"> 
   touched: Map<number, Path[]>;
 }
 
-/** Every region file to write again: those with changed chunks, and all of a dimension that gets new light. */
+/** Every region file that may have to be written again: those with changed chunks, and all of a dimension that gets new light. */
 async function* changedRegions(world: World): AsyncGenerator<RegionFile> {
   const changed = world.regions.filter((file) => [...file.chunks.values()].some((chunk) => chunk.touched.length > 0));
   yield* changed;
@@ -124,8 +124,12 @@ async function* changedRegions(world: World): AsyncGenerator<RegionFile> {
   }
 }
 
-/** Puts the changed chunks into their region, and erases the light of every chunk where the game is to make it anew. */
-async function packRegion(world: World, file: RegionFile): Promise<Buffer> {
+/**
+ * Puts the changed chunks into their region, and erases the light of every chunk where the game is to make it anew. Gives
+ * nothing when no chunk changes.
+ */
+async function packRegion(world: World, file: RegionFile): Promise<Buffer | undefined> {
+  let isChangedAtAll = false;
   const isRelit = file.kind === "region" && world.relight.has(file.dimension);
   for (const index of file.region.indexes) {
     const chunk = file.chunks.get(index);
@@ -138,8 +142,9 @@ async function packRegion(world: World, file: RegionFile): Promise<Buffer> {
       eraseLight(tree.data);
     }
     file.region.set(index, await writeTree(tree));
+    isChangedAtAll = true;
   }
-  return file.region.toFile();
+  return isChangedAtAll ? file.region.toFile() : undefined;
 }
 
 function refuseStrays(name: string, before: CompoundTag, after: CompoundTag, touched: Path[]): number {
@@ -204,7 +209,7 @@ function newFolder(config: Config, name: string): string {
 export async function editWorld(config: Config, data: GameData, folder: string, name: string, edits: Edit[]): Promise<EditedWorld> {
   const copyFolder = newFolder(config, name);
   const world = await openWorld(config, data, folder);
-  if (!world.isCurrentLayout || world.dataVersion !== data.dataVersion) {
+  if (!world.canBeEdited) {
     throw new Refusal(`${world.name} is from Minecraft ${world.version} and only ${data.version} worlds are edited; it can be read`);
   }
   const readings = new Map<string, Reading>();
@@ -232,7 +237,11 @@ export async function editWorld(config: Config, data: GameData, folder: string, 
       written.add(file.name);
     }
     for await (const file of changedRegions(world)) {
-      write(copyFolder, file.path, await packRegion(world, file));
+      const packed = await packRegion(world, file);
+      if (packed === undefined) {
+        continue;
+      }
+      write(copyFolder, file.path, packed);
       written.add(file.path);
       regions.push({ dimension: file.dimension, kind: file.kind, path: file.path, touched: new Map([...file.chunks].map(([index, chunk]) => [index, chunk.touched])) });
     }

@@ -16,7 +16,7 @@ export async function setScore(world: World, data: GameData, objective: string, 
   const known = compounds(scoreboard.Objectives);
   const found = known.find((entry) => entry.Name === objective);
   if (found === undefined) {
-    throw new Refusal(`${world.name} has no objective ${objective}; the scoreboards view lists them`);
+    throw new Refusal(`${world.name} has no objective ${objective}; scoreboards lists them`);
   }
   const criteria = text(found.CriteriaName) ?? "dummy";
   if (data.readOnlyCriteria.includes(criteria)) {
@@ -47,6 +47,9 @@ export async function setScore(world: World, data: GameData, objective: string, 
 
 /** Splits a path as commands write it, `quests[0]."first one".done`, into names and places in lists. */
 export function parsePath(path: string): (string | number)[] {
+  if (path.startsWith(".")) {
+    throw new Refusal(`${path} starts with a dot and no name before it`);
+  }
   const parts: (string | number)[] = [];
   const pattern = /\[(-?\d+)\]|(?:^|\.)(?:"((?:[^"\\]|\\.)*)"|([^\s."[\]{}]+))/y;
   while (pattern.lastIndex < path.length) {
@@ -80,7 +83,7 @@ export async function setStorage(world: World, storage: string, path: string, va
   const file = await world.file(storagePath(world, namespace));
   const root = file === undefined ? undefined : storageOf(compound(compound(file.data.data).contents), name);
   if (file === undefined || root === undefined) {
-    throw new Refusal(`${world.name} has no storage ${id}; the storages view lists them`);
+    throw new Refusal(`${world.name} has no storage ${id}; storages lists them`);
   }
   const parts = parsePath(path);
   const last = parts.at(-1)!;
@@ -108,9 +111,11 @@ export async function setStorage(world: World, storage: string, path: string, va
     (holder as CompoundTag)[last] = await parseValue(value);
   }
   file.touch("data", "contents", name, ...topOf(parts));
-  return [{ what: `storage ${id} ${path}`, read: async (from) => {
+  // Taking an entry out of a list moves the ones after it, so there the whole list is shown.
+  const shown = value === null && typeof last === "number" ? parts.slice(0, -1) : parts;
+  return [{ what: `storage ${id} ${shown === parts ? path : path.slice(0, path.lastIndexOf("["))}`, read: async (from) => {
     const stored = storageOf(compound(compound((await from.file(storagePath(from, namespace)))?.data.data).contents), name);
-    const found = parts.reduce<Tag | undefined>(step, stored);
+    const found = shown.reduce<Tag | undefined>(step, stored);
     return found === undefined ? null : valueText(found);
   } }];
 }

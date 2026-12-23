@@ -1,8 +1,7 @@
 import { NBTData } from "nbtify";
 import { fullId, type GameData } from "./game-data.ts";
 import { Refusal } from "./refusal.ts";
-import { differences } from "./world/compare.ts";
-import { compound, Int32, Int8, isCompound, numberOf, parse, plain, readTree, stringify, text, writeTree, type CompoundTag, type Tag } from "./world/nbt.ts";
+import { compound, Int32, isCompound, numberOf, parse, plain, readTree, stringify, text, writeTree, type CompoundTag, type Tag } from "./world/nbt.ts";
 
 /** What an edit says a slot is to hold. */
 export interface ItemEdit {
@@ -11,6 +10,19 @@ export interface ItemEdit {
   count?: number | undefined;
   /** The item's components as commands write them, or null for none. */
   components?: string | null | undefined;
+}
+
+const BITS: Record<string, bigint> = { b: 8n, s: 16n, "": 32n, l: 64n };
+
+/** The parser cuts a whole number that is too large for its kind down to size; the game refuses it. */
+function refuseLargeNumbers(value: string): void {
+  const unquoted = value.replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, "\"\"");
+  for (const [number, digits, kind] of unquoted.matchAll(/(?<![\w.+-])([+-]?\d+)([bsl]?)(?![\w.+-])/gi)) {
+    const bits = BITS[kind!.toLowerCase()]!;
+    if (BigInt.asIntN(Number(bits), BigInt(digits!)) !== BigInt(digits!)) {
+      throw new Refusal(`${number} is too large for its kind of number`);
+    }
+  }
 }
 
 /** Reads a value as commands write it, such as `5`, `"text"` or `{levels:{sharpness:5}}`. */
@@ -26,21 +38,8 @@ export async function parseValue(value: string): Promise<Tag> {
   if (Object.keys(parsed).join() !== "value,end") {
     throw new Refusal(`${value} is more than one value`);
   }
-  if (differences(asStored(parsed), stored).next().done !== true) {
-    throw new Refusal(`${value} has a number too large for its kind`);
-  }
+  refuseLargeNumbers(value);
   return stored.value!;
-}
-
-/** The parser gives true and false, which are stored as the bytes 1 and 0. */
-function asStored(tag: Tag): Tag {
-  if (typeof tag === "boolean") {
-    return new Int8(tag ? 1 : 0);
-  }
-  if (Array.isArray(tag)) {
-    return tag.map((item) => asStored(item as Tag));
-  }
-  return isCompound(tag) ? Object.fromEntries(Object.entries(tag).map(([key, value]) => [key, asStored(value!)])) : tag;
 }
 
 /** A value as commands write it. */

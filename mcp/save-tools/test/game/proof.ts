@@ -12,6 +12,8 @@ export const VISITOR = "Visitor";
 
 /** What the game says when it can't read something it loads. */
 const COMPLAINTS = /Recoverable errors|Couldn't (load|parse|read)|Failed to (load|read|parse|decode)|Unable to|Tried to load invalid|wrong location|Skipping (Entity|BlockEntity|block entity)|corrupt/i;
+/** A plain server doesn't know the rules and registries of the mods some worlds were played with. */
+const MODS = /Unknown registry key in ResourceKey\[[^\]]*\]: (?!minecraft:)/;
 
 /** A folder for one test, taken away at its end. */
 export function makeFolder(name: string): { folder: string; remove(): void } {
@@ -49,7 +51,7 @@ export async function visit(folder: string, world: string | undefined, owner: st
   } finally {
     await server.stop();
   }
-  const complaints = server.output.split(/\r?\n/).filter((line) => COMPLAINTS.test(line));
+  const complaints = server.output.split(/\r?\n/).filter((line) => COMPLAINTS.test(line) && !MODS.test(line));
   assert.deepEqual(complaints, [], "the game complained about what it loaded");
   return server;
 }
