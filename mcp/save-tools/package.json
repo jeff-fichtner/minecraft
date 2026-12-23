@@ -1,0 +1,24 @@
+{
+  "name": "minecraft-save-tools",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "MCP server that reads worlds and writes changed copies of them.",
+  "scripts": {
+    "start": "node src/server.ts",
+    "typecheck": "tsc --noEmit",
+    "game-data": "node scripts/game-data.ts"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "nbtify": "^2.2.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
