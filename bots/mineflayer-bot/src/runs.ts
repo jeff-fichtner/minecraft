@@ -8,8 +8,9 @@ import { setting } from "./settings.ts";
 
 const NAME = "Claude";
 const LONGEST_MINUTES = 30;
-/** Together with what Java needs beside its heap, this stays under 2 GB. */
-const MEMORY = ["-Xmx1200M", "-XX:MaxMetaspaceSize=220M", "-XX:ReservedCodeCacheSize=120M", "-XX:+UseSerialGC"];
+/** Together with what Java needs beside its heap and with this program, this stays under TAKES. */
+const MEMORY = ["-Xmx450M", "-XX:MaxMetaspaceSize=160M", "-XX:ReservedCodeCacheSize=80M", "-XX:+UseSerialGC"];
+const TAKES = 900 * 1024 ** 2;
 const ADVANCEMENT = /\[(\d\d:\d\d:\d\d)\].*has made the advancement \[([^\]]+)\]/g;
 const DEATH = new RegExp(`: (${NAME} (?!has |joined|left|lost|moved)[^\\n\\r]+)`, "g");
 
@@ -40,9 +41,10 @@ async function joinWorld(port: number): Promise<Bot> {
 async function playWorld(run: string, world: number, seed: string): Promise<Result> {
   const log = join(run, `world-${world}.jsonl`);
   const server = await GameServer.start({
-    folder: join(run, `world-${world}`), jar: setting("MINECRAFT_PLAY_SERVER_JAR"), javaHome: setting("JAVA_HOME"), memory: MEMORY,
-    properties: { "level-seed": seed, "gamemode": "survival", "difficulty": "normal", "view-distance": "8", "simulation-distance": "6" },
+    folder: join(run, `world-${world}`), jar: setting("MINECRAFT_PLAY_SERVER_JAR"), javaHome: setting("JAVA_HOME"), memory: MEMORY, takes: TAKES,
+    properties: { "level-seed": seed, "gamemode": "survival", "difficulty": "normal", "view-distance": "6", "simulation-distance": "5" },
   });
+  console.log(`world ${world}: the server is process ${server.processId}`);
   const start = Date.now();
   let ended = "time ran out";
   let gotIron = false;

@@ -6,8 +6,9 @@ import { dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
 const GB = 1024 ** 3;
-const LEAST_FREE = 2 * GB;
-const LONGEST_WAIT_MINUTES = 10;
+/** What has to stay free for everything else on this computer once a server runs. */
+const STAYS_FREE = GB;
+const LONGEST_WAIT_MINUTES = 60;
 
 /** What a server that only programs on this computer join needs to be told, whatever world it runs. */
 const PROPERTIES = {
@@ -27,6 +28,8 @@ export interface ServerOptions {
   javaHome: string;
   /** Java's own options, the limit on its memory among them. */
   memory: string[];
+  /** All the memory the server and what joins it take together, in bytes. */
+  takes: number;
   properties: Record<string, string>;
   /** The world to run a copy of. Without one the server makes a new one. */
   world?: string | undefined;
@@ -43,12 +46,12 @@ async function freePort(): Promise<number> {
 }
 
 /** Other programs come and go on this computer, so a server waits for its memory. */
-async function memoryIsFree(): Promise<void> {
-  for (let left = LONGEST_WAIT_MINUTES * 12; freemem() < LEAST_FREE; left -= 1) {
+async function memoryIsFree(takes: number): Promise<void> {
+  for (let left = LONGEST_WAIT_MINUTES * 60; freemem() < takes + STAYS_FREE; left -= 1) {
     if (left === 0) {
-      throw new Error(`only ${(freemem() / GB).toFixed(1)} GB of memory is free after ${LONGEST_WAIT_MINUTES} minutes; the server is started only with 2 GB free`);
+      throw new Error(`only ${(freemem() / GB).toFixed(1)} GB of memory is free after ${LONGEST_WAIT_MINUTES} minutes; the server is started only with ${((takes + STAYS_FREE) / GB).toFixed(1)} GB free`);
     }
-    await wait(5000);
+    await wait(1000);
   }
 }
 
@@ -69,8 +72,8 @@ export class GameServer {
     process.stderr!.on("data", (data) => { this.#output += data; });
   }
 
-  static async start({ folder, jar, javaHome, memory, properties, world, prepare }: ServerOptions): Promise<GameServer> {
-    await memoryIsFree();
+  static async start({ folder, jar, javaHome, memory, takes, properties, world, prepare }: ServerOptions): Promise<GameServer> {
+    await memoryIsFree(takes);
     const eula = join(dirname(jar), "eula.txt");
     if (!/^eula=true$/m.test(readFileSync(eula, "utf8"))) {
       throw new Error(`${eula} doesn't say the licence was accepted`);

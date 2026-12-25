@@ -102,7 +102,7 @@ wouldn't come back the same when written unchanged is not used.
 
 - `npm run test:real`: reads every world in the folders `MINECRAFT_TEST_WORLDS` names, writes every value again in memory, and
   compares. It writes nothing.
-- `npm run test:game`: starts a Minecraft server on 127.0.0.1 with at most 1.5 GB of memory, one at a time and only with 2 GB
-  free (it waits up to 10 minutes for that), makes a world, edits copies of it and of the real worlds, and reads the values back with the game's own commands. A
+- `npm run test:game`: starts a Minecraft server on 127.0.0.1 with at most 1 GB of memory, one at a time and only when 1 GB
+  more stays free (it waits up to an hour for that), makes a world, edits copies of it and of the real worlds, and reads the values back with the game's own commands. A
   small test program joins as a player, so that a player's values can be read. The difficulty is read by the code behind the
   game's own list of worlds, because a server takes it from its own settings. The folders are taken away afterwards.

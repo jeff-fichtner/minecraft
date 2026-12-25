@@ -3,8 +3,10 @@ import { readdirSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { GameServer } from "../../../../server/game-server.mts";
 
-/** Together with what Java needs beside its heap, this stays under 1.5 GB. */
-const MEMORY = ["-Xmx900M", "-XX:MaxMetaspaceSize=220M", "-XX:ReservedCodeCacheSize=80M", "-XX:+UseSerialGC"];
+/** Together with what Java needs beside its heap, this stays under TAKES. */
+const MEMORY = ["-Xmx450M", "-XX:MaxMetaspaceSize=160M", "-XX:ReservedCodeCacheSize=80M", "-XX:+UseSerialGC"];
+
+const TAKES = 800 * 1024 ** 2;
 
 const PROPERTIES = {
   "level-type": "minecraft\\:flat",
@@ -26,7 +28,7 @@ export function setting(name: string): string {
 /** Starts a server in `folder` on a copy of the world, or on a new flat world when there is none. */
 export function startServer(folder: string, world?: string, prepare?: (copy: string) => void): Promise<GameServer> {
   return GameServer.start({
-    folder, world, prepare, jar: setting("MINECRAFT_SERVER_JAR"), javaHome: setting("JAVA_HOME"), memory: MEMORY, properties: PROPERTIES,
+    folder, world, prepare, jar: setting("MINECRAFT_SERVER_JAR"), javaHome: setting("JAVA_HOME"), memory: MEMORY, takes: TAKES, properties: PROPERTIES,
   });
 }
 
