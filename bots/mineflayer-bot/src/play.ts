@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
-import { Body, REACH, Setback, type Note } from "./body.ts";
+import { Body, Flooded, REACH, Setback, type Note } from "./body.ts";
 import { LOGS, nextTask, ORES, PLANKS, planksIn, STONE_FOR_THE_TOOLS, stoneIn, type Task } from "./needs.ts";
 import { eyes, seenBlocks, sees } from "./sight.ts";
 import type { Bot } from "mineflayer";
@@ -20,6 +20,9 @@ export class Player {
   readonly #note: Note;
   #heading = 0;
   readonly #givenUp = new Set<string>();
+  /** How many steps to go on level ground before going down again. */
+  #detour = 0;
+  #floods = 0;
 
   constructor(bot: Bot, note: Note) {
     this.bot = bot;
@@ -113,7 +116,7 @@ export class Player {
     }
     const before = LOGS.reduce((sum, log) => sum + body.carried(log), 0);
     await this.#chop(target);
-    await body.pickUp([...LOGS], 8);
+    await body.pickUp(LOGS, 8);
     if (LOGS.reduce((sum, log) => sum + body.carried(log), 0) === before) {
       this.#givenUp.add(String(target));
     }
@@ -208,9 +211,16 @@ export class Player {
     }
     const { x, z } = HEADINGS[this.#heading]!;
     try {
-      await body.tunnel(x, z, dy);
+      await body.tunnel(x, z, this.#detour > 0 ? 0 : dy);
+      this.#detour = Math.max(0, this.#detour - 1);
     } catch (error) {
       this.#turn();
+      if (error instanceof Flooded) {
+        // There is more water where this came from: around it, and further around each time.
+        this.#floods += 1;
+        this.#detour = Math.min(6 * this.#floods, 30);
+        await body.goBack(3);
+      }
       throw error;
     }
   }

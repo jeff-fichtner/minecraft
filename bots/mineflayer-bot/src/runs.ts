@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { freemem } from "node:os";
 import { join } from "node:path";
 import type { Bot } from "mineflayer";
 import { Player } from "./play.ts";
@@ -7,41 +8,56 @@ import { setting } from "./settings.ts";
 import { joinWorld, NAME, startWorld } from "./world.ts";
 
 const LONGEST_MINUTES = 30;
-const ADVANCEMENT = /\[(\d\d:\d\d:\d\d)\].*has made the advancement \[([^\]]+)\]/g;
+/** The player leaves, and loads the world again later, rather than take the last memory from this computer's other programs. */
+const LEAST_FREE = 600 * 1024 ** 2;
+const ADVANCEMENT = /has made the advancement \[([^\]]+)\]/g;
 const DEATH = new RegExp(`: (${NAME} (?!has |joined|left|lost|moved)[^\\n\\r]+)`, "g");
 
 interface Result {
   world: number;
   seed: string;
   gotIron: boolean;
+  /** Minutes played, without the time the world was closed. */
   minutes: number;
+  /** How often the world was closed for want of memory and loaded again, as it was left. */
+  loads: number;
   deaths: string[];
   advancements: string[];
-  health: number;
-  food: number;
   ended: string;
 }
 
-/** One new world, played as an ordinary player from an empty inventory. The seed is written down but not told to the player. */
-async function playWorld(run: string, world: number, seed: string): Promise<Result> {
-  const log = join(run, `world-${world}.jsonl`);
-  const server = await startWorld(join(run, `world-${world}`), { "level-seed": seed });
-  console.log(`world ${world}: the server is process ${server.processId}`);
+interface Sitting {
+  gotIron: boolean;
+  milliseconds: number;
+  said: string;
+  /** Why it is over, or nothing when the world was closed for want of memory. */
+  ended?: string;
+}
+
+/** Plays a world until the iron pickaxe, until time runs out, or until this computer needs its memory. */
+async function sit(folder: string, seed: string, played: number, note: (at: number, what: string, more?: Record<string, unknown>) => void): Promise<Sitting> {
+  const server = await startWorld(folder, { "level-seed": seed }, played > 0);
   const start = Date.now();
-  let ended = "time ran out";
-  let gotIron = false;
+  const time = () => played + Date.now() - start;
   let bot: Bot | undefined;
+  let watch: NodeJS.Timeout | undefined;
+  let gotIron = false;
+  let isShort = false;
+  let ended = "time ran out";
   try {
     const player = bot = await joinWorld(server.port);
     let isGone = false;
     player.on("kicked", (why) => { ended = `kicked: ${JSON.stringify(why)}`; });
-    player.on("end", () => { isGone = true; });
     player.on("error", (error) => { ended = error.message; });
-    const note = (what: string, more: Record<string, unknown> = {}) => {
-      appendFileSync(log, `${JSON.stringify({ seconds: Math.round((Date.now() - start) / 1000), what, ...more })}\n`);
-    };
-    const isOver = () => isGone || Date.now() - start > LONGEST_MINUTES * 60_000;
-    if (await new Player(player, note).play(isOver)) {
+    player.on("end", () => { isGone = true; });
+    watch = setInterval(() => {
+      if (freemem() < LEAST_FREE && !isShort) {
+        isShort = true;
+        player.quit();
+      }
+    }, 1000);
+    const isOver = () => isGone || time() > LONGEST_MINUTES * 60_000;
+    if (await new Player(player, (what, more) => note(time(), what, more)).play(isOver)) {
       // What counts is what the server knows, not what the player believes.
       gotIron = /Test passed/.test(await server.command(`execute if items entity ${NAME} container.* iron_pickaxe`));
       ended = "iron pickaxe";
@@ -49,16 +65,36 @@ async function playWorld(run: string, world: number, seed: string): Promise<Resu
   } catch (error) {
     ended = (error as Error).stack ?? String(error);
   } finally {
+    clearInterval(watch);
     bot?.quit();
     await server.stop();
   }
-  writeFileSync(join(run, `world-${world}-server.log`), server.output);
-  return {
-    world, seed, gotIron, minutes: Math.round((Date.now() - start) / 6000) / 10, ended,
-    deaths: [...server.output.matchAll(DEATH)].map(([, how]) => how!),
-    advancements: [...server.output.matchAll(ADVANCEMENT)].map(([, at, what]) => `${at} ${what}`),
-    health: bot?.health ?? 0, food: bot?.food ?? 0,
+  const sitting = { gotIron, milliseconds: Date.now() - start, said: server.output };
+  return isShort && !gotIron ? sitting : { ...sitting, ended };
+}
+
+/** One new world, played as an ordinary player from an empty inventory. The seed is written down but not told to the player. */
+async function playWorld(run: string, world: number, seed: string): Promise<Result> {
+  const note = (at: number, what: string, more: Record<string, unknown> = {}) => {
+    appendFileSync(join(run, `world-${world}.jsonl`), `${JSON.stringify({ seconds: Math.round(at / 1000), what, ...more })}\n`);
   };
+  let played = 0;
+  let said = "";
+  for (let loads = 0; ; loads += 1) {
+    const sitting = await sit(join(run, `world-${world}`), seed, played, note);
+    played += sitting.milliseconds;
+    said += sitting.said;
+    if (sitting.ended !== undefined) {
+      writeFileSync(join(run, `world-${world}-server.log`), said);
+      return {
+        world, seed, loads, gotIron: sitting.gotIron, minutes: Math.round(played / 6000) / 10, ended: sitting.ended,
+        deaths: [...said.matchAll(DEATH)].map(([, how]) => how!),
+        advancements: [...said.matchAll(ADVANCEMENT)].map(([, what]) => what!),
+      };
+    }
+    note(played, "closed for want of memory");
+    console.log(`world ${world}: closed for want of memory`);
+  }
 }
 
 const [name, count, ...seeds] = process.argv.slice(2);
@@ -66,13 +102,19 @@ if (name === undefined || !(Number(count) > 0)) {
   throw new Error("Usage: npm run play -- <name of the run> <number of worlds> [seeds]");
 }
 const run = join(setting("MINECRAFT_RUNS"), name);
-mkdirSync(run, { recursive: false });
-const results: Result[] = [];
-for (let world = 1; world <= Number(count); world += 1) {
-  const result = await playWorld(run, world, seeds[world - 1] ?? String(randomBytes(6).readUIntBE(0, 6)));
+const list = join(run, "results.json");
+mkdirSync(run, { recursive: true });
+/** A run goes on where it stopped when it is started again under the same name. */
+const results: Result[] = existsSync(list) ? JSON.parse(readFileSync(list, "utf8")) as Result[] : [];
+for (let left = Number(count); left > 0; left -= 1) {
+  let world = results.length + 1;
+  while (existsSync(join(run, `world-${world}`))) {
+    world += 1;
+  }
+  const result = await playWorld(run, world, seeds.shift() ?? String(randomBytes(6).readUIntBE(0, 6)));
   results.push(result);
-  writeFileSync(join(run, "results.json"), JSON.stringify(results, null, 2));
-  console.log(`world ${world}: ${result.gotIron ? "iron pickaxe" : "no iron pickaxe"} after ${result.minutes} minutes, ${result.deaths.length} deaths; ${result.ended}`);
+  writeFileSync(list, JSON.stringify(results, null, 2));
+  console.log(`world ${world}: ${result.gotIron ? "iron pickaxe" : "no iron pickaxe"} after ${result.minutes} minutes, ${result.deaths.length} deaths, ${result.loads} loads; ${result.ended}`);
 }
 console.log(`${results.filter(({ gotIron }) => gotIron).length} of ${results.length}`);
 process.exit(0);

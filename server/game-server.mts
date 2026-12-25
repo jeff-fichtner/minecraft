@@ -21,8 +21,10 @@ const PROPERTIES = {
 };
 
 export interface ServerOptions {
-  /** The folder the server runs in, which must not be there yet. */
+  /** The folder the server runs in, which must not be there yet unless `goesOn` is set. */
   folder: string;
+  /** Whether to load the world a server left in the folder before, instead of a new one. */
+  goesOn?: boolean;
   /** The server jar, in a folder with the eula.txt that says its licence was accepted. */
   jar: string;
   javaHome: string;
@@ -72,13 +74,15 @@ export class GameServer {
     process.stderr!.on("data", (data) => { this.#output += data; });
   }
 
-  static async start({ folder, jar, javaHome, memory, takes, properties, world, prepare }: ServerOptions): Promise<GameServer> {
+  static async start({ folder, jar, javaHome, memory, takes, properties, world, prepare, goesOn = false }: ServerOptions): Promise<GameServer> {
     await memoryIsFree(takes);
     const eula = join(dirname(jar), "eula.txt");
     if (!/^eula=true$/m.test(readFileSync(eula, "utf8"))) {
       throw new Error(`${eula} doesn't say the licence was accepted`);
     }
-    mkdirSync(folder, { recursive: false });
+    if (!goesOn) {
+      mkdirSync(folder, { recursive: false });
+    }
     copyFileSync(eula, join(folder, "eula.txt"));
     const copy = join(folder, "world");
     if (world !== undefined) {

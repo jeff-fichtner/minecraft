@@ -12,6 +12,8 @@ const { Movements, pathfinder, goals: goalKinds } = pathfinding;
 
 /** A step of the plan failed. What to do next is decided again from what the player carries. */
 export class Setback extends Error {}
+/** Water or lava came out behind a block. The hole is closed again. */
+export class Flooded extends Setback {}
 
 /** How far a player reaches, from the eyes to the middle of a block. */
 export const REACH = 4.4;
@@ -37,6 +39,8 @@ export class Body {
   readonly bot: Bot;
   readonly note: Note;
   #isDead = false;
+  /** Where the tunnel dug last came from, the newest place last. */
+  #trail: Vec3[] = [];
 
   constructor(bot: Bot, note: Note) {
     this.bot = bot;
@@ -53,7 +57,10 @@ export class Body {
     moves.maxDropDown = 3;
     bot.pathfinder.setMovements(moves);
     bot.pathfinder.thinkTimeout = 4000;
-    bot.on("death", () => { this.#isDead = true; });
+    bot.on("death", () => {
+      this.#isDead = true;
+      this.#trail = [];
+    });
     bot.on("spawn", () => { this.#isDead = false; });
   }
 
@@ -94,6 +101,25 @@ export class Body {
       throw new Setback("died");
     }
     await this.#fight();
+    const isWet = () => this.isFluid(this.feet()) || this.isFluid(this.feet().offset(0, 1, 0));
+    if (this.#trail.length > 0 && isWet()) {
+      this.note("gets out of the water");
+      while (this.#trail.length > 0 && isWet()) {
+        await this.goBack(1);
+      }
+      throw new Flooded("the tunnel is flooded");
+    }
+  }
+
+  /** Goes back up the tunnel it dug, so many steps. */
+  async goBack(steps: number): Promise<void> {
+    for (let left = steps; left > 0; left -= 1) {
+      const last = this.#trail.pop();
+      if (last === undefined) {
+        return;
+      }
+      await this.stepTo(last, last.y > this.feet().y);
+    }
   }
 
   async #comeBack(): Promise<void> {
@@ -153,6 +179,7 @@ export class Body {
   async walk(goal: goals.Goal, seconds: number): Promise<void> {
     const { bot } = this;
     const end = Date.now() + seconds * 1000;
+    this.#trail = [];
     while (Date.now() < end) {
       await this.lookOut();
       let isInterrupted = false;
@@ -248,13 +275,10 @@ export class Body {
     await this.place(at, FILLERS);
   }
 
-  /** Digs until the block is open, also when gravel falls into it, and stops what flows out of the blocks around it. */
+  /** Digs until the block is open, also when gravel falls into it. When water or lava is behind it, it is closed again. */
   async open(at: Vec3): Promise<void> {
     for (let left = 12; left > 0; left -= 1) {
-      if (this.isFluid(at)) {
-        await this.fill(at);
-      }
-      if (!this.isSolid(at)) {
+      if (!this.isSolid(at) || this.isFluid(at)) {
         break;
       }
       await this.dig(at);
@@ -263,11 +287,11 @@ export class Body {
     if (this.isSolid(at)) {
       throw new Setback(`the block at ${at} stays closed`);
     }
-    for (const next of neighbours(at)) {
-      if (this.isFluid(next)) {
-        this.note("stops a flow", { block: this.block(next).name });
-        await this.fill(next);
-      }
+    const fluid = [at, ...neighbours(at)].find((next) => this.isFluid(next));
+    if (fluid !== undefined) {
+      const { name } = this.block(fluid);
+      await this.fill(at);
+      throw new Flooded(`${name} at ${fluid}`);
     }
   }
 
@@ -284,6 +308,7 @@ export class Body {
       await this.fill(to.offset(0, -1, 0));
     }
     await this.stepTo(landing ?? to, dy === 1);
+    this.#trail.push(from);
   }
 
   /** Where the player lands unhurt when stepping into the block, if there is dry ground close enough below it. */
@@ -312,14 +337,15 @@ export class Body {
     const middle = to.offset(0.5, 0, 0.5);
     const distance = () => Math.hypot(bot.entity.position.x - middle.x, bot.entity.position.z - middle.z);
     try {
-      for (let left = 60; left > 0; left -= 1) {
-        if (this.feet().equals(to) && distance() < near && bot.entity.onGround) {
+      for (let left = 80; left > 0; left -= 1) {
+        const isInWater = this.isFluid(this.feet());
+        if (this.feet().equals(to) && distance() < near && (bot.entity.onGround || isInWater)) {
           return;
         }
         await bot.lookAt(middle.offset(0, 1.62, 0), true);
         bot.setControlState("forward", distance() >= near);
         bot.setControlState("sneak", near === CENTRED && distance() < 0.6);
-        bot.setControlState("jump", isUp && bot.entity.position.y < to.y - 0.1);
+        bot.setControlState("jump", (isUp || isInWater) && bot.entity.position.y < to.y - 0.1);
         await wait(TICK);
       }
     } finally {
