@@ -1,0 +1,363 @@
+import type { Bot } from "mineflayer";
+import pathfinding from "mineflayer-pathfinder";
+import type { Block } from "prismarine-block";
+import type { Entity } from "prismarine-entity";
+import type { goals } from "mineflayer-pathfinder";
+import { setTimeout as wait } from "node:timers/promises";
+import { Vec3 } from "vec3";
+import { STONES } from "./needs.ts";
+import { eyes, neighbours, seesEntity } from "./sight.ts";
+
+const { Movements, pathfinder, goals: goalKinds } = pathfinding;
+
+/** A step of the plan failed. What to do next is decided again from what the player carries. */
+export class Setback extends Error {}
+
+/** How far a player reaches, from the eyes to the middle of a block. */
+export const REACH = 4.4;
+const TICK = 50;
+const SWORD_REST = 650;
+/** Mobs the game counts as hostile that leave a player alone who doesn't start it. */
+const PEACEFUL_HOSTILES = ["enderman", "zombified_piglin"];
+/** What is cheap to leave behind in a hole. */
+const FILLERS = [...STONES, "dirt", "andesite", "diorite", "granite", "tuff", "cobbled_deepslate"];
+const PICKAXES = ["stone_pickaxe", "wooden_pickaxe"];
+const NEEDS_STONE_PICKAXE = ["iron_ore", "deepslate_iron_ore"];
+const FLUIDS = ["water", "lava"];
+
+export type Note = (what: string, more?: Record<string, unknown>) => void;
+
+/** What the player's hands and feet do: walking, digging, placing, picking up and fighting, each with a time limit. */
+export class Body {
+  readonly bot: Bot;
+  readonly note: Note;
+  #isDead = false;
+
+  constructor(bot: Bot, note: Note) {
+    this.bot = bot;
+    this.note = note;
+    bot.loadPlugin(pathfinder);
+    const moves = new Movements(bot);
+    // The path planner also knows the blocks inside the rock, so it may dig through nothing but leaves.
+    for (const block of bot.registry.blocksArray) {
+      if (!block.name.endsWith("_leaves")) {
+        moves.blocksCantBreak.add(block.id);
+      }
+    }
+    moves.allowParkour = false;
+    moves.maxDropDown = 3;
+    bot.pathfinder.setMovements(moves);
+    bot.pathfinder.thinkTimeout = 4000;
+    bot.on("death", () => { this.#isDead = true; });
+    bot.on("spawn", () => { this.#isDead = false; });
+  }
+
+  readonly carried = (name: string): number =>
+    this.bot.inventory.items().filter((item) => item.name === name).reduce((sum, item) => sum + item.count, 0);
+
+  /** The block the player's feet are in. */
+  feet(): Vec3 {
+    const { x, y, z } = this.bot.entity.position;
+    return new Vec3(Math.floor(x), Math.floor(y + 0.2), Math.floor(z));
+  }
+
+  block(at: Vec3): Block {
+    const block = this.bot.blockAt(at);
+    if (block === null) {
+      throw new Setback(`the world at ${at} isn't loaded`);
+    }
+    return block;
+  }
+
+  isSolid(at: Vec3): boolean {
+    return this.block(at).boundingBox === "block";
+  }
+
+  isFluid(at: Vec3): boolean {
+    const block = this.block(at);
+    return FLUIDS.includes(block.name) || block.getProperties().waterlogged === true;
+  }
+
+  canReach(at: Vec3): boolean {
+    return eyes(this.bot).distanceTo(at.offset(0.5, 0.5, 0.5)) <= REACH;
+  }
+
+  /** Before each thing the player does: whoever attacks comes first. */
+  async lookOut(): Promise<void> {
+    if (this.#isDead) {
+      await this.#comeBack();
+      throw new Setback("died");
+    }
+    await this.#fight();
+  }
+
+  async #comeBack(): Promise<void> {
+    for (let left = 200; this.#isDead && left > 0; left -= 1) {
+      await wait(TICK);
+    }
+    await wait(1000);
+  }
+
+  #attacker(): Entity | null {
+    const { bot } = this;
+    return bot.nearestEntity((entity) => entity.type === "hostile" && !PEACEFUL_HOSTILES.includes(entity.name ?? "")
+      && entity.position.distanceTo(bot.entity.position) < 5 && seesEntity(bot, entity));
+  }
+
+  async #fight(): Promise<void> {
+    const { bot } = this;
+    let last: string | undefined;
+    for (let left = 40; left > 0 && !this.#isDead; left -= 1) {
+      const mob = this.#attacker();
+      if (mob === null) {
+        break;
+      }
+      if (last === undefined) {
+        this.note("fight", { mob: mob.name, health: bot.health });
+        const weapon = ["stone_sword", ...PICKAXES].find((name) => this.carried(name) > 0);
+        if (weapon !== undefined) {
+          await this.hold(weapon);
+        }
+      }
+      last = mob.name;
+      await bot.lookAt(mob.position.offset(0, mob.height * 0.7, 0), true);
+      if (mob.position.distanceTo(bot.entity.position) < 3.2) {
+        bot.attack(mob);
+      }
+      // Stepping back between blows keeps a creeper from going off.
+      bot.setControlState("back", mob.name === "creeper");
+      await wait(SWORD_REST);
+    }
+    if (last !== undefined) {
+      bot.setControlState("back", false);
+      this.note("fight over", { mob: last, health: bot.health });
+    }
+  }
+
+  async hold(name: string): Promise<void> {
+    const item = this.bot.inventory.items().find((one) => one.name === name);
+    if (item === undefined) {
+      throw new Setback(`carries no ${name}`);
+    }
+    if (this.bot.heldItem?.name !== name) {
+      await this.bot.equip(item, "hand");
+    }
+  }
+
+  /** Walks as far as the path planner finds a way, for at most so many seconds. */
+  async walk(goal: goals.Goal, seconds: number): Promise<void> {
+    const { bot } = this;
+    const end = Date.now() + seconds * 1000;
+    while (Date.now() < end) {
+      await this.lookOut();
+      let isInterrupted = false;
+      const watch = setInterval(() => {
+        if (this.#isDead || Date.now() > end || this.#attacker() !== null) {
+          isInterrupted = true;
+          bot.pathfinder.setGoal(null);
+        }
+      }, 200);
+      try {
+        await bot.pathfinder.goto(goal);
+        return;
+      } catch (error) {
+        if (!isInterrupted) {
+          throw new Setback(`no way there: ${(error as Error).message}`);
+        }
+      } finally {
+        clearInterval(watch);
+      }
+    }
+    throw new Setback(`not there after ${seconds} seconds`);
+  }
+
+  async walkNear(at: Vec3, near: number, seconds: number): Promise<void> {
+    await this.walk(new goalKinds.GoalNear(at.x, at.y, at.z, near), seconds);
+  }
+
+  async walkToColumn(x: number, z: number, near: number, seconds: number): Promise<void> {
+    await this.walk(new goalKinds.GoalNearXZ(x, z, near), seconds);
+  }
+
+  async dig(at: Vec3): Promise<void> {
+    await this.lookOut();
+    const block = this.block(at);
+    if (!block.diggable) {
+      throw new Setback(`${block.name} can't be dug`);
+    }
+    if (!this.canReach(at)) {
+      throw new Setback(`${block.name} at ${at} is out of reach`);
+    }
+    if (block.material?.includes("mineable/pickaxe") === true) {
+      const usable = NEEDS_STONE_PICKAXE.includes(block.name) ? ["stone_pickaxe"] : ["wooden_pickaxe", "stone_pickaxe"];
+      const pickaxe = usable.find((name) => this.carried(name) > 0);
+      if (pickaxe === undefined) {
+        throw new Setback(`no pickaxe for ${block.name}`);
+      }
+      await this.hold(pickaxe);
+    } else if (this.bot.heldItem?.name.endsWith("_pickaxe") === true) {
+      // A pickaxe wears out on dirt as well.
+      const other = this.bot.inventory.items().find((item) => !/_(pickaxe|sword)$/.test(item.name));
+      if (other !== undefined) {
+        await this.bot.equip(other, "hand");
+      }
+    }
+    try {
+      await this.bot.dig(block, true);
+    } catch (error) {
+      throw new Setback(`digging ${block.name}: ${(error as Error).message}`);
+    }
+  }
+
+  /** Fills a block with something cheap, against a neighbour the player can click on. */
+  async place(at: Vec3, names: string[]): Promise<void> {
+    await this.lookOut();
+    const name = names.find((one) => this.carried(one) > 0);
+    if (name === undefined) {
+      throw new Setback(`nothing to place at ${at}`);
+    }
+    const against = neighbours(at).find((next) => this.isSolid(next) && !["crafting_table", "furnace"].includes(this.block(next).name));
+    if (against === undefined) {
+      throw new Setback(`nothing to place against at ${at}`);
+    }
+    await this.hold(name);
+    try {
+      await this.bot.placeBlock(this.block(against), at.minus(against));
+    } catch (error) {
+      if (this.block(at).name !== name) {
+        throw new Setback(`placing ${name}: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  async fill(at: Vec3): Promise<void> {
+    await this.place(at, FILLERS);
+  }
+
+  /** Digs until the block is open, also when gravel falls into it, and stops what flows out of the blocks around it. */
+  async open(at: Vec3): Promise<void> {
+    for (let left = 12; left > 0; left -= 1) {
+      if (this.isFluid(at)) {
+        await this.fill(at);
+      }
+      if (!this.isSolid(at)) {
+        break;
+      }
+      await this.dig(at);
+      await wait(["gravel", "sand", "red_sand"].includes(this.block(at.offset(0, 1, 0)).name) ? 600 : TICK);
+    }
+    if (this.isSolid(at)) {
+      throw new Setback(`the block at ${at} stays closed`);
+    }
+    for (const next of neighbours(at)) {
+      if (this.isFluid(next)) {
+        this.note("stops a flow", { block: this.block(next).name });
+        await this.fill(next);
+      }
+    }
+  }
+
+  /** One step of a tunnel or a staircase: opens what is in the way, sees to a floor, and goes there. */
+  async tunnel(dx: number, dz: number, dy: -1 | 0 | 1): Promise<void> {
+    const from = this.feet();
+    const to = from.offset(dx, dy, dz);
+    const headroom = dy === 1 ? [from.offset(0, 2, 0)] : dy === -1 ? [to.offset(0, 2, 0)] : [];
+    for (const at of [...headroom, to.offset(0, 1, 0), to]) {
+      await this.open(at);
+    }
+    const floor = to.offset(0, -1, 0);
+    if (!this.isSolid(floor)) {
+      await this.fill(floor);
+    }
+    await this.stepTo(to, dy === 1);
+  }
+
+  async stepTo(to: Vec3, isUp: boolean): Promise<void> {
+    const { bot } = this;
+    const middle = to.offset(0.5, 0, 0.5);
+    const distance = () => Math.hypot(bot.entity.position.x - middle.x, bot.entity.position.z - middle.z);
+    try {
+      for (let left = 60; left > 0; left -= 1) {
+        if (this.feet().equals(to) && distance() < 0.25 && bot.entity.onGround) {
+          return;
+        }
+        await bot.lookAt(middle.offset(0, 1.62, 0), true);
+        bot.setControlState("forward", distance() >= 0.2);
+        bot.setControlState("jump", isUp && bot.entity.position.y < to.y - 0.1);
+        await wait(TICK);
+      }
+    } finally {
+      bot.clearControlStates();
+    }
+    throw new Setback(`couldn't step to ${to}, is at ${bot.entity.position}`);
+  }
+
+  /** Walks over what lies on the ground nearby. */
+  async pickUp(names: string[], distance: number): Promise<void> {
+    const given = new Set<number>();
+    for (let left = 8; left > 0; left -= 1) {
+      const drop = this.bot.nearestEntity((entity) => entity.name === "item" && !given.has(entity.id)
+        && names.includes(entity.getDroppedItem()?.name ?? "") && entity.position.distanceTo(this.bot.entity.position) < distance);
+      if (drop === null) {
+        return;
+      }
+      given.add(drop.id);
+      try {
+        await this.walkNear(drop.position.floored(), 0, 6);
+        await wait(300);
+      } catch (error) {
+        if (!(error instanceof Setback)) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  /** Puts a table or a furnace down, uses it, and takes it along again. */
+  async withPlaced(name: string, use: (block: Block) => Promise<void>): Promise<void> {
+    const at = await this.#roomFor();
+    await this.place(at, [name]);
+    try {
+      await use(this.block(at));
+    } finally {
+      if (this.block(at).name === name) {
+        await this.dig(at);
+        await wait(300);
+        await this.pickUp([name], 5);
+      }
+    }
+  }
+
+  async #roomFor(): Promise<Vec3> {
+    const feet = this.feet();
+    const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)].map((side) => feet.plus(side));
+    const ready = (at: Vec3) => !this.isSolid(at) && !this.isFluid(at) && this.isSolid(at.offset(0, -1, 0));
+    const free = sides.find(ready);
+    if (free !== undefined) {
+      return free;
+    }
+    const wall = sides.find((at) => this.isSolid(at) && this.isSolid(at.offset(0, -1, 0)));
+    if (wall === undefined) {
+      throw new Setback("no room to put something down");
+    }
+    await this.open(wall);
+    return wall;
+  }
+
+  /** Walls itself in and waits until it is well again. */
+  async rest(): Promise<void> {
+    const { bot } = this;
+    const feet = this.feet();
+    this.note("rests", { health: bot.health, food: bot.food });
+    for (const at of [...neighbours(feet), ...neighbours(feet.offset(0, 1, 0))]) {
+      if (!at.equals(feet) && !at.equals(feet.offset(0, 1, 0)) && !this.isSolid(at)) {
+        await this.fill(at);
+      }
+    }
+    for (let left = 90; left > 0 && bot.health < 18 && bot.food >= 18; left -= 1) {
+      await wait(1000);
+      await this.lookOut();
+    }
+    this.note("rested", { health: bot.health });
+  }
+}
