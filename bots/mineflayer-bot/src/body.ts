@@ -16,13 +16,18 @@ export class Setback extends Error {}
 /** How far a player reaches, from the eyes to the middle of a block. */
 export const REACH = 4.4;
 const TICK = 50;
+const HALF_WIDTH = 0.31;
+/** How close to the middle of a block the player stands to have room on all sides. */
+const CENTRED = 0.12;
+/** How far a player falls below the next step without being hurt. */
+const SAFE_DROP = 2;
 const SWORD_REST = 650;
 /** Mobs the game counts as hostile that leave a player alone who doesn't start it. */
 const PEACEFUL_HOSTILES = ["enderman", "zombified_piglin"];
 /** What is cheap to leave behind in a hole. */
 const FILLERS = [...STONES, "dirt", "andesite", "diorite", "granite", "tuff", "cobbled_deepslate"];
-const PICKAXES = ["stone_pickaxe", "wooden_pickaxe"];
-const NEEDS_STONE_PICKAXE = ["iron_ore", "deepslate_iron_ore"];
+/** The one to use up first comes first. */
+const PICKAXES = ["wooden_pickaxe", "stone_pickaxe"];
 const FLUIDS = ["water", "lava"];
 
 export type Note = (what: string, more?: Record<string, unknown>) => void;
@@ -114,7 +119,7 @@ export class Body {
       }
       if (last === undefined) {
         this.note("fight", { mob: mob.name, health: bot.health });
-        const weapon = ["stone_sword", ...PICKAXES].find((name) => this.carried(name) > 0);
+        const weapon = ["stone_sword", ...PICKAXES.toReversed()].find((name) => this.carried(name) > 0);
         if (weapon !== undefined) {
           await this.hold(weapon);
         }
@@ -188,9 +193,9 @@ export class Body {
     if (!this.canReach(at)) {
       throw new Setback(`${block.name} at ${at} is out of reach`);
     }
-    if (block.material?.includes("mineable/pickaxe") === true) {
-      const usable = NEEDS_STONE_PICKAXE.includes(block.name) ? ["stone_pickaxe"] : ["wooden_pickaxe", "stone_pickaxe"];
-      const pickaxe = usable.find((name) => this.carried(name) > 0);
+    if (block.harvestTools !== undefined) {
+      const carriedOnes = PICKAXES.filter((name) => this.carried(name) > 0);
+      const pickaxe = carriedOnes.find((name) => block.harvestTools?.[this.bot.registry.itemsByName[name]!.id] === true) ?? carriedOnes[0];
       if (pickaxe === undefined) {
         throw new Setback(`no pickaxe for ${block.name}`);
       }
@@ -220,6 +225,9 @@ export class Body {
     if (against === undefined) {
       throw new Setback(`nothing to place against at ${at}`);
     }
+    if (this.#standsPartlyIn(at)) {
+      await this.stepTo(this.feet(), false, CENTRED);
+    }
     await this.hold(name);
     try {
       await this.bot.placeBlock(this.block(against), at.minus(against));
@@ -228,6 +236,12 @@ export class Body {
         throw new Setback(`placing ${name}: ${(error as Error).message}`);
       }
     }
+  }
+
+  /** The game places nothing where the player's shoulder is. */
+  #standsPartlyIn(at: Vec3): boolean {
+    const { x, y, z } = this.bot.entity.position;
+    return Math.abs(at.x + 0.5 - x) < 0.5 + HALF_WIDTH && Math.abs(at.z + 0.5 - z) < 0.5 + HALF_WIDTH && at.y < y + 1.8 && at.y + 1 > y;
   }
 
   async fill(at: Vec3): Promise<void> {
@@ -265,24 +279,46 @@ export class Body {
     for (const at of [...headroom, to.offset(0, 1, 0), to]) {
       await this.open(at);
     }
-    const floor = to.offset(0, -1, 0);
-    if (!this.isSolid(floor)) {
-      await this.fill(floor);
+    const landing = dy === -1 ? this.#landingBelow(to) : undefined;
+    if (landing === undefined && !this.isSolid(to.offset(0, -1, 0))) {
+      await this.fill(to.offset(0, -1, 0));
     }
-    await this.stepTo(to, dy === 1);
+    await this.stepTo(landing ?? to, dy === 1);
   }
 
-  async stepTo(to: Vec3, isUp: boolean): Promise<void> {
+  /** Where the player lands unhurt when stepping into the block, if there is dry ground close enough below it. */
+  #landingBelow(at: Vec3): Vec3 | undefined {
+    for (let depth = 0; depth <= SAFE_DROP; depth += 1) {
+      const place = at.offset(0, -depth, 0);
+      if (this.isFluid(place) || this.isSolid(place)) {
+        return undefined;
+      }
+      if (this.isSolid(place.offset(0, -1, 0))) {
+        return place;
+      }
+    }
+    return undefined;
+  }
+
+  /** One step of a tunnel towards a block, along the longer side of the way there. */
+  async tunnelTowards(target: Vec3, dy: -1 | 0 | 1): Promise<void> {
+    const way = target.minus(this.feet());
+    const isAlongX = Math.abs(way.x) >= Math.abs(way.z);
+    await this.tunnel(isAlongX ? Math.sign(way.x) || 1 : 0, isAlongX ? 0 : Math.sign(way.z), dy);
+  }
+
+  async stepTo(to: Vec3, isUp: boolean, near = 0.25): Promise<void> {
     const { bot } = this;
     const middle = to.offset(0.5, 0, 0.5);
     const distance = () => Math.hypot(bot.entity.position.x - middle.x, bot.entity.position.z - middle.z);
     try {
       for (let left = 60; left > 0; left -= 1) {
-        if (this.feet().equals(to) && distance() < 0.25 && bot.entity.onGround) {
+        if (this.feet().equals(to) && distance() < near && bot.entity.onGround) {
           return;
         }
         await bot.lookAt(middle.offset(0, 1.62, 0), true);
-        bot.setControlState("forward", distance() >= 0.2);
+        bot.setControlState("forward", distance() >= near);
+        bot.setControlState("sneak", near === CENTRED && distance() < 0.6);
         bot.setControlState("jump", isUp && bot.entity.position.y < to.y - 0.1);
         await wait(TICK);
       }
@@ -292,8 +328,23 @@ export class Body {
     throw new Setback(`couldn't step to ${to}, is at ${bot.entity.position}`);
   }
 
-  /** Walks over what lies on the ground nearby. */
-  async pickUp(names: string[], distance: number): Promise<void> {
+  /** Digs its way to something that lies nearby in the rock, until it is picked up. */
+  async #digTo(drop: Entity): Promise<void> {
+    for (let left = 8; left > 0; left -= 1) {
+      await wait(300);
+      if (this.bot.entities[drop.id] === undefined) {
+        return;
+      }
+      const way = drop.position.floored().minus(this.feet());
+      if (way.x === 0 && way.z === 0) {
+        return;
+      }
+      await this.tunnelTowards(drop.position.floored(), Math.sign(way.y) as -1 | 0 | 1);
+    }
+  }
+
+  /** Goes over what lies nearby: above ground on foot, below by digging to it. */
+  async pickUp(names: string[], distance: number, isBelow = false): Promise<void> {
     const given = new Set<number>();
     for (let left = 8; left > 0; left -= 1) {
       const drop = this.bot.nearestEntity((entity) => entity.name === "item" && !given.has(entity.id)
@@ -303,12 +354,17 @@ export class Body {
       }
       given.add(drop.id);
       try {
-        await this.walkNear(drop.position.floored(), 0, 6);
+        if (isBelow) {
+          await this.#digTo(drop);
+        } else {
+          await this.walkNear(drop.position.floored(), 0, 6);
+        }
         await wait(300);
       } catch (error) {
         if (!(error instanceof Setback)) {
           throw error;
         }
+        this.note("leaves a drop", { at: String(drop.position), from: String(this.bot.entity.position), why: error.message });
       }
     }
   }
@@ -323,7 +379,7 @@ export class Body {
       if (this.block(at).name === name) {
         await this.dig(at);
         await wait(300);
-        await this.pickUp([name], 5);
+        await this.pickUp([name], 5, true);
       }
     }
   }

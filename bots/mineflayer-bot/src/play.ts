@@ -10,6 +10,8 @@ const IRON = ["iron_ore", "deepslate_iron_ore"];
 const IRON_HEIGHT = 16;
 const HEADINGS = [new Vec3(1, 0, 0), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(0, 0, -1)];
 const SMELT_SECONDS = 11;
+const SAME_FAILURES = 3;
+const AFTER_CLICKS = 400;
 
 /** Plays from an empty inventory to an iron pickaxe. */
 export class Player {
@@ -27,6 +29,8 @@ export class Player {
 
   async play(isOver: () => boolean): Promise<boolean> {
     let last: Task | undefined;
+    let failure = "";
+    let failures = 0;
     while (!isOver()) {
       const task = nextTask(this.#body.carried);
       if (task !== last) {
@@ -45,6 +49,12 @@ export class Player {
         }
         this.#note("setback", { task, why: error.message, at: String(this.bot.entity.position.floored()), health: this.bot.health, food: this.bot.food });
         await wait(250);
+        failures = error.message === failure ? failures + 1 : 1;
+        failure = error.message;
+        if (failures === SAME_FAILURES) {
+          failures = 0;
+          await this.#moveAside();
+        }
       }
     }
     return false;
@@ -68,6 +78,20 @@ export class Player {
         return this.#smelt();
       case "iron pickaxe":
         return this.#makeTools(["iron_pickaxe"]);
+    }
+  }
+
+  /** What fails here again and again may work one block further. */
+  async #moveAside(): Promise<void> {
+    this.#turn();
+    const { x, z } = HEADINGS[this.#heading]!;
+    try {
+      await this.#body.tunnel(x, z, 0);
+      this.#note("moved aside");
+    } catch (error) {
+      if (!(error instanceof Setback)) {
+        throw error;
+      }
     }
   }
 
@@ -136,6 +160,8 @@ export class Player {
     }
     try {
       await bot.craft(recipe, 1, table ?? undefined);
+      // What the server answers to the clicks has to be in before the next ones.
+      await wait(AFTER_CLICKS);
     } catch (error) {
       throw new Setback(`crafting ${name}: ${(error as Error).message}`);
     }
@@ -202,7 +228,7 @@ export class Player {
         await this.#getTo(ore);
         await body.dig(ore);
         await wait(400);
-        await body.pickUp(["raw_iron"], 6);
+        await body.pickUp(["raw_iron"], 6, true);
       } catch (error) {
         if ((error as Error).message !== "died") {
           this.#givenUp.add(String(ore));
@@ -219,10 +245,8 @@ export class Player {
       if (eyes(this.bot).distanceTo(target.offset(0.5, 0.5, 0.5)) <= REACH && sees(this.bot, target)) {
         return;
       }
-      const way = target.minus(body.feet());
-      const dy = way.y < 0 ? -1 : way.y > 2 ? 1 : 0;
-      const isAlongX = Math.abs(way.x) >= Math.abs(way.z);
-      await body.tunnel(isAlongX ? Math.sign(way.x) || 1 : 0, isAlongX ? 0 : Math.sign(way.z), dy);
+      const up = target.y - body.feet().y;
+      await body.tunnelTowards(target, up < 0 ? -1 : up > 2 ? 1 : 0);
     }
     throw new Setback(`didn't get to ${target}`);
   }

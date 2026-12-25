@@ -1,16 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createBot, type Bot } from "mineflayer";
-import { GameServer } from "../../../server/game-server.mts";
+import type { Bot } from "mineflayer";
 import { Player } from "./play.ts";
 import { setting } from "./settings.ts";
+import { joinWorld, NAME, startWorld } from "./world.ts";
 
-const NAME = "Claude";
 const LONGEST_MINUTES = 30;
-/** Together with what Java needs beside its heap and with this program, this stays under TAKES. */
-const MEMORY = ["-Xmx450M", "-XX:MaxMetaspaceSize=160M", "-XX:ReservedCodeCacheSize=80M", "-XX:+UseSerialGC"];
-const TAKES = 900 * 1024 ** 2;
 const ADVANCEMENT = /\[(\d\d:\d\d:\d\d)\].*has made the advancement \[([^\]]+)\]/g;
 const DEATH = new RegExp(`: (${NAME} (?!has |joined|left|lost|moved)[^\\n\\r]+)`, "g");
 
@@ -26,24 +22,10 @@ interface Result {
   ended: string;
 }
 
-async function joinWorld(port: number): Promise<Bot> {
-  const bot = createBot({ host: "127.0.0.1", port, username: NAME, auth: "offline", version: "26.1.2", viewDistance: "normal" });
-  await new Promise<void>((done, failed) => {
-    bot.once("spawn", done);
-    bot.once("error", failed);
-    bot.once("kicked", (why) => failed(new Error(`kicked: ${JSON.stringify(why)}`)));
-  });
-  await bot.waitForChunksToLoad();
-  return bot;
-}
-
 /** One new world, played as an ordinary player from an empty inventory. The seed is written down but not told to the player. */
 async function playWorld(run: string, world: number, seed: string): Promise<Result> {
   const log = join(run, `world-${world}.jsonl`);
-  const server = await GameServer.start({
-    folder: join(run, `world-${world}`), jar: setting("MINECRAFT_PLAY_SERVER_JAR"), javaHome: setting("JAVA_HOME"), memory: MEMORY, takes: TAKES,
-    properties: { "level-seed": seed, "gamemode": "survival", "difficulty": "normal", "view-distance": "6", "simulation-distance": "5" },
-  });
+  const server = await startWorld(join(run, `world-${world}`), { "level-seed": seed });
   console.log(`world ${world}: the server is process ${server.processId}`);
   const start = Date.now();
   let ended = "time ran out";
