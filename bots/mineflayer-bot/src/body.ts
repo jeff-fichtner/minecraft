@@ -12,8 +12,8 @@ const { Movements, pathfinder, goals: goalKinds } = pathfinding;
 
 /** A step of the plan failed. What to do next is decided again from what the player carries. */
 export class Setback extends Error {}
-/** Water or lava came out behind a block. The hole is closed again. */
-export class Flooded extends Setback {}
+/** There is water, lava or a deep drop this way, so the tunnel has to go around. */
+export class DeadEnd extends Setback {}
 
 /** How far a player reaches, from the eyes to the middle of a block. */
 export const REACH = 4.4;
@@ -121,7 +121,7 @@ export class Body {
       while (this.#trail.length > 0 && isWet()) {
         await this.goBack(1);
       }
-      throw new Flooded("the tunnel is flooded");
+      throw new DeadEnd("the tunnel is flooded");
     }
   }
 
@@ -343,7 +343,7 @@ export class Body {
     if (fluid !== undefined) {
       const { name } = this.block(fluid);
       await this.fill(at);
-      throw new Flooded(`${name} at ${fluid}`);
+      throw new DeadEnd(`${name} at ${fluid}`);
     }
   }
 
@@ -360,8 +360,7 @@ export class Body {
     const hasFloor = landing !== undefined || this.isSolid(floor);
     if (!hasFloor) {
       if (dy === -1 && !neighbours(floor).some((next) => this.isSolid(next))) {
-        // Over a wide drop there is nothing to build a stair on, only a bridge.
-        return this.tunnel(dx, dz, 0);
+        throw new DeadEnd(`a deep drop at ${to}`);
       }
       await this.fill(floor);
     }

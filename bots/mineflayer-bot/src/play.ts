@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
-import { Body, Flooded, MEATS, REACH, Setback, type Note } from "./body.ts";
+import { Body, DeadEnd, MEATS, REACH, Setback, type Note } from "./body.ts";
 import { LOGS, nextTask, ORES, PLANKS, planksIn, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task } from "./needs.ts";
 import { eyes, seenBlocks, sees, seesEntity } from "./sight.ts";
 import type { Bot } from "mineflayer";
@@ -23,7 +23,8 @@ export class Player {
   readonly #givenUp = new Set<string>();
   /** How many steps to go on level ground before going down again. */
   #detour = 0;
-  #floods = 0;
+  #deadEnds = 0;
+  #failures = 0;
 
   constructor(bot: Bot, note: Note) {
     this.bot = bot;
@@ -236,13 +237,20 @@ export class Player {
     try {
       await body.tunnel(x, z, this.#detour > 0 ? 0 : dy);
       this.#detour = Math.max(0, this.#detour - 1);
+      this.#failures = 0;
     } catch (error) {
       this.#turn();
-      if (error instanceof Flooded) {
-        // There is more water where this came from: around it, and further around each time.
-        this.#floods += 1;
-        this.#detour = Math.min(6 * this.#floods, 30);
+      if (error instanceof DeadEnd) {
+        // Around it, and further around each time.
+        this.#deadEnds += 1;
+        this.#detour = Math.min(6 * this.#deadEnds, 30);
         await body.goBack(3);
+      }
+      this.#failures += 1;
+      if (this.#failures >= HEADINGS.length) {
+        this.#failures = 0;
+        this.#note("goes back");
+        await body.goBack(10);
       }
       throw error;
     }
