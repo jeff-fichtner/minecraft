@@ -16,10 +16,12 @@ test("it goes straight on where nothing is known to be in the way", () => {
   assert.deepEqual(choose(0, [8, 19, 0], [8, 14, 0], [8, 16, 2]), { heading: 0, dy: 0 }, "above, below and beside the tunnel");
 });
 
-test("it turns aside before what it knows, and back last", () => {
+test("it turns aside before what it knows, or goes under it, and back last", () => {
   assert.deepEqual(choose(0, [8, 17, 0]), { heading: 1, dy: 0 });
   assert.deepEqual(choose(0, [8, 17, 0], [0, 15, 5]), { heading: 3, dy: 0 });
-  assert.deepEqual(choose(0, [8, 17, 0], [0, 15, 5], [0, 15, -5]), { heading: 2, dy: 0 });
+  assert.deepEqual(choose(0, [8, 17, 0], [0, 15, 5], [0, 15, -5]), { heading: 0, dy: -1 });
+  const walls = [1, 3, 0].flatMap((heading) => [13, 16, 19].map((y): [number, number, number] => [2 * HEADINGS[heading]!.x, y, 2 * HEADINGS[heading]!.z]));
+  assert.deepEqual(choose(0, ...walls), { heading: 2, dy: 0 });
 });
 
 test("shut in on all sides it goes under, or over", () => {

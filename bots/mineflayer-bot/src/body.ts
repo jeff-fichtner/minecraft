@@ -163,6 +163,10 @@ export class Body {
   }
 
   /** Where the player died since this was asked last. */
+  get hasDied(): boolean {
+    return this.#death !== undefined;
+  }
+
   takeDeath(): { at: Vec3; dimension: string; isBurnt: boolean } | undefined {
     const death = this.#death;
     this.#death = undefined;
@@ -199,12 +203,23 @@ export class Body {
       fillers += Number(FILLERS.includes(name));
       return !FILLERS.includes(name) || fillers > KEPT_FILLERS;
     });
+    // What lies beside the player it picks up again, so it takes the junk some steps back first.
+    const back: Vec3[] = [];
+    for (let last = this.#trail.at(-1); back.length < COVER && last !== undefined && last.y - this.feet().y <= 1; last = this.#trail.at(-1)) {
+      back.unshift(this.feet());
+      await this.goBack(1);
+    }
     const behind = this.#trail.at(-2);
     if (behind !== undefined) {
       await bot.lookAt(behind.offset(0.5, 1.6, 0.5), true);
     }
     for (const item of junk) {
       await this.attempt(`throwing away ${item.name}`, bot.tossStack(item));
+    }
+    for (const at of back) {
+      const from = this.feet();
+      await this.stepTo(at, at.y > from.y);
+      this.#trail.push(from);
     }
     this.note("tidies up", { stacks: junk.length });
   }
@@ -255,8 +270,8 @@ export class Body {
     if (this.#hasToLeave()) {
       throw new Over();
     }
-    if (this.#isDead) {
-      await this.#comeBack();
+    if (this.hasDied) {
+      await this.comeBack();
       throw new Setback("died");
     }
     await this.#fight();
@@ -266,7 +281,7 @@ export class Body {
       while (this.#trail.length > 0 && this.isWet()) {
         await this.goBack(1);
       }
-      throw new DeadEnd("the tunnel is flooded");
+      throw new DeadEnd("the tunnel is flooded", { name: "flood", at: this.feet() });
     }
   }
 
@@ -311,7 +326,8 @@ export class Body {
     throw new DeadEnd("something shoots from the dark", { name: "shooter", at: from });
   }
 
-  async #comeBack(): Promise<void> {
+  /** Waits until it is alive again after a death. */
+  async comeBack(): Promise<void> {
     for (let left = 200; this.#isDead && left > 0; left -= 1) {
       await wait(TICK);
     }
@@ -452,7 +468,7 @@ export class Body {
       await this.lookOut();
       let isInterrupted = false;
       const watch = setInterval(() => {
-        if (this.#isDead || Date.now() > end || this.#hasToLeave() || this.#attacker() !== null) {
+        if (this.hasDied || Date.now() > end || this.#hasToLeave() || this.#attacker() !== null) {
           isInterrupted = true;
           bot.pathfinder.setGoal(null);
         }
@@ -758,12 +774,33 @@ export class Body {
 
   /** One step of a staircase up, by hand when there is no pickaxe left. */
   async climb(dx: number, dz: number): Promise<void> {
+    await this.byHand(() => this.tunnel(dx, dz, 1));
+  }
+
+  /** Digs by hand while it does something, when there is no pickaxe left. */
+  async byHand(doing: () => Promise<void>): Promise<void> {
     this.#digsByHand = true;
     try {
-      await this.tunnel(dx, dz, 1);
+      await doing();
     } finally {
       this.#digsByHand = false;
     }
+  }
+
+  /** One step of a tunnel to the first of these sides where it works. */
+  async tunnelToOneOf(sides: Vec3[], dy: -1 | 0 | 1): Promise<void> {
+    let problem: Setback | undefined;
+    for (const { x, z } of sides) {
+      try {
+        return await this.tunnel(x, z, dy);
+      } catch (error) {
+        if (!(error instanceof Setback) || this.hasDied || error.message === "died") {
+          throw error;
+        }
+        problem = error;
+      }
+    }
+    throw problem!;
   }
 
   /** Where the player lands unhurt when stepping into the block, if there is dry ground close enough below it. */

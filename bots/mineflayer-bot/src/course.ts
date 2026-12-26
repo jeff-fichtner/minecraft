@@ -20,16 +20,17 @@ function isFree(from: Vec3, { x, z }: Vec3, dy: number, blocked: Vec3[]): boolea
 }
 
 /**
- * Which way to go on: up or down as wanted, or else level, or else whatever is free; straight on, or else to a side, and back
- * last. Nothing when every way is blocked.
+ * Which way to go on: up or down as wanted, or else level, or else whatever is free; straight on, or else to a side. Back comes
+ * after all of these, for that way leads through what the player has seen. Nothing when every way is blocked.
  */
 export function chooseCourse(from: Vec3, headings: Vec3[], heading: number, wanted: -1 | 0 | 1, blocked: Vec3[]): Course | undefined {
   const near = blocked.filter((place) => place.distanceTo(from) < 2 * FORESIGHT);
-  const turns = [0, 1, 3, 2].map((turn) => (heading + turn) % headings.length);
-  for (const dy of new Set([wanted, 0, -1, 1] as const)) {
-    const free = turns.find((turn) => isFree(from, headings[turn]!, dy, near));
-    if (free !== undefined) {
-      return { heading: free, dy };
+  for (const turns of [[0, 1, 3], [2]]) {
+    for (const dy of new Set([wanted, 0, -1, 1] as const)) {
+      const free = turns.map((turn) => (heading + turn) % headings.length).find((turn) => isFree(from, headings[turn]!, dy, near));
+      if (free !== undefined) {
+        return { heading: free, dy };
+      }
     }
   }
   return undefined;

@@ -35,6 +35,8 @@ const ORES_IN_A_FURNACE = 5;
 const WAY_BACK = 30;
 /** How often it sets out for the things it lost in a death. */
 const TRIES_FOR_LOST = 3;
+/** After so many steps through its own tunnels, a search goes some other way. */
+const MOST_OLD_STEPS = 60;
 /** So many steps it digs from the last place it knows on the way there. */
 const DIGS_FOR_LOST = 16;
 /** What makes going back for them worth it. */
@@ -70,6 +72,8 @@ export class Player {
   #heading = 0;
   readonly #givenUp = new Set<string>();
   #drySteps = 0;
+  /** So many steps in a row led to where it has been before. */
+  #oldSteps = 0;
   /** Until when it looks for food, while it does, and before when it doesn't start again. */
   #huntsUntil: number | undefined;
   #huntsAgainAt = 0;
@@ -179,11 +183,13 @@ export class Player {
       return lost.dimension === "the_nether" ? this.#portal.enter() : this.#portal.leave();
     }
     const start = body.ways().nearest(body.feet());
-    await body.goTo((start && body.ways().towards(start, lost.at)?.at(-1)) ?? lost.at);
-    // It may have fallen on from the last place it walked in.
-    for (let left = DIGS_FOR_LOST; left > 0 && body.feet().distanceTo(lost.at) > 2; left -= 1) {
-      await this.#digOn(lost.at);
-    }
+    await body.byHand(async () => {
+      await body.goTo((start && body.ways().towards(start, lost.at)?.at(-1)) ?? lost.at);
+      // It may have fallen on from the last place it walked in.
+      for (let left = DIGS_FOR_LOST; left > 0 && body.feet().distanceTo(lost.at) > 2; left -= 1) {
+        await this.#digOn(lost.at);
+      }
+    });
     await wait(500);
     for (let left = 4; left > 0; left -= 1) {
       await body.pickUp(undefined, 10);
@@ -210,6 +216,9 @@ export class Player {
       }
       const at = this.bot.entity.position.clone();
       this.#note("setback", { task, why: error.message, at: String(at.floored()), health: this.bot.health, food: this.bot.food });
+      if (this.#body.hasDied) {
+        return this.#body.comeBack();
+      }
       if (error instanceof DeadEnd && error.cause !== undefined) {
         this.#rememberFluid(error.cause);
       }
@@ -295,6 +304,11 @@ export class Player {
     return true;
   }
 
+  /** Whether it is down in the rock: well below where it came into the world, and no daylight comes in. */
+  #isBelowGround(): boolean {
+    return this.#body.feet().y < this.#known.home!.y - TOO_DEEP && this.bot.blockAt(eyes(this.bot))?.skyLight === 0;
+  }
+
   /** Goes back up to where it came into the world, by the way it knows, or by a new staircase when it knows none. */
   async #goHome(): Promise<void> {
     const body = this.#body;
@@ -310,9 +324,7 @@ export class Player {
 
   /** Goes up to where it came into the world and looks for animals there. */
   async #findFood(): Promise<void> {
-    const body = this.#body;
-    const home = this.#known.home!;
-    if (body.feet().y < home.y - TOO_DEEP) {
+    if (this.#isBelowGround()) {
       return this.#goHome();
     }
     const before = this.#meat();
@@ -337,21 +349,9 @@ export class Player {
 
   /** One step towards a place, in the first direction that works, the one that leads there first. */
   async #digOn(target: Vec3): Promise<void> {
-    const body = this.#body;
-    const from = body.feet();
-    const dy = Math.sign(target.y - from.y) as -1 | 0 | 1;
-    let problem: Setback | undefined;
-    for (const { x, z } of HEADINGS.toSorted((one, other) => from.plus(one).distanceTo(target) - from.plus(other).distanceTo(target))) {
-      try {
-        return await body.tunnel(x, z, dy);
-      } catch (error) {
-        if (!(error instanceof Setback) || error.message === "died") {
-          throw error;
-        }
-        problem = error;
-      }
-    }
-    throw problem!;
+    const from = this.#body.feet();
+    const sides = HEADINGS.toSorted((one, other) => from.plus(one).distanceTo(target) - from.plus(other).distanceTo(target));
+    await this.#body.tunnelToOneOf(sides, Math.sign(target.y - from.y) as -1 | 0 | 1);
   }
 
   /** What fails here again and again may work one block further, or one block up. */
@@ -376,8 +376,7 @@ export class Player {
     const body = this.#body;
     await this.#hunt();
     const target = seenBlocks(this.bot, LOGS, 80, 12).find((at) => !this.#givenUp.has(String(at)));
-    const home = this.#known.home!;
-    if (target === undefined && body.feet().y < home.y - TOO_DEEP) {
+    if (target === undefined && this.#isBelowGround()) {
       this.#note("goes home for wood");
       return this.#goHome();
     }
@@ -555,7 +554,7 @@ export class Player {
           await body.pickUp(drops, 6, ore);
         }
       } catch (error) {
-        if ((error as Error).message !== "died") {
+        if (!body.hasDied && (error as Error).message !== "died") {
           this.#givenUp.add(String(ore));
         }
         throw error;
@@ -598,10 +597,20 @@ export class Player {
     }
     this.#heading = course.heading;
     const { x, z } = HEADINGS[course.heading]!;
+    const next = body.feet().offset(x, course.dy, z);
+    this.#oldSteps = body.ways().nearest(next)?.equals(next) === true ? this.#oldSteps + 1 : 0;
+    if (this.#oldSteps > MOST_OLD_STEPS) {
+      // What is in the way on all sides may be less than it thinks.
+      this.#note("sees nothing new here");
+      this.#oldSteps = 0;
+      this.#known.blocked.length = 0;
+      this.#turn();
+      return;
+    }
     try {
       await body.tunnel(x, z, course.dy);
     } catch (error) {
-      if (error instanceof Setback && error.message !== "died") {
+      if (error instanceof Setback && !body.hasDied && error.message !== "died") {
         const cause = error instanceof DeadEnd ? error.cause : undefined;
         this.#known.blocked.push(cause?.at ?? body.feet().offset(x, course.dy, z));
       }
@@ -648,7 +657,7 @@ export class Player {
     const meat = MEATS.find((name) => carried(name) > 0);
     const forOres = Math.min(MOST_FURNACES, Math.ceil(ores / ORES_IN_A_FURNACE));
     const missing = forOres + (meat === undefined ? 0 : 1) - carried("furnace");
-    if (missing > 0 && stoneIn(carried) >= 8) {
+    if (missing > 0 && stoneIn(carried) >= 8 && (carried("crafting_table") > 0 || canSaw(carried, 4))) {
       await this.#makeTools(Array.from({ length: Math.min(missing, Math.floor(stoneIn(carried) / 8)) }, () => "furnace"));
     }
     if (carried("furnace") === 0) {
@@ -706,6 +715,9 @@ export class Player {
     const wanted = Math.ceil(count / 1.5);
     await this.#planks(canSaw(carried, wanted) ? wanted : 2);
     const name = PLANKS.toSorted((one, other) => carried(other) - carried(one))[0]!;
+    if (carried(name) < 2 && carried("coal") > 0) {
+      return { name: "coal", count: carried("coal") };
+    }
     if (carried(name) < 2) {
       throw new Setback("nothing to burn");
     }
@@ -758,8 +770,7 @@ export class Player {
       }
       return;
     }
-    const home = this.#known.home!;
-    if (here.y >= home.y - TOO_DEEP) {
+    if (!this.#isBelowGround()) {
       return this.#explore();
     }
     this.#drySteps += 1;

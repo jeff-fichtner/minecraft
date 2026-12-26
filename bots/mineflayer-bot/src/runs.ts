@@ -128,9 +128,10 @@ async function playWorld(run: string, world: number, seed: string): Promise<Resu
   let played = 0;
   let said = "";
   for (let loads = 0; ; loads += 1) {
-    const { isBack, isBrokenOff, ended, ...sitting } = await sit(join(run, `world-${world}`), seed, known, played, note);
+    const { isBack, isBrokenOff, ended: why, ...sitting } = await sit(join(run, `world-${world}`), seed, known, played, note);
     played += sitting.milliseconds;
     said += sitting.said;
+    const ended = why ?? (played >= LONGEST_MINUTES * 60_000 ? "time ran out" : undefined);
     if (ended !== undefined) {
       writeFileSync(join(run, `world-${world}-server.log`), said);
       return { world, seed, loads, isBack, steps: stepsOf(notesOf(run, world)), minutes: minutesOf(played), isBrokenOff, ended, ...happened(said) };
@@ -186,10 +187,11 @@ for (; existsSync(join(run, `world-${world}.jsonl`)); world += 1) {
     add(leftBehind(run, world));
   }
 }
+const first = world;
 for (let left = Number(count); left > 0; left -= 1, world += 1) {
   const result = await playWorld(run, world, seeds.shift() ?? String(randomBytes(6).readUIntBE(0, 6)));
   add(result);
-  if (result.isBrokenOff && result.minutes === 0) {
+  if (world === first && result.isBrokenOff && result.minutes === 0) {
     throw new Error("the server doesn't start");
   }
 }

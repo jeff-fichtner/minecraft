@@ -100,9 +100,10 @@ export class Portal {
       await this.#cast(this.#known.mould);
       this.#failures = 0;
     } catch (error) {
-      if (error instanceof Setback && error.message !== "died") {
+      if (error instanceof Setback && !this.#body.hasDied && error.message !== "died") {
         this.#failures += 1;
-        if (this.#failures >= TRIES || error instanceof DeadEnd) {
+        const isForNow = error instanceof DeadEnd && ["shooter", "flood"].includes(error.cause?.name ?? "");
+        if (this.#failures >= TRIES || (error instanceof DeadEnd && !isForNow)) {
           this.#leaveLava(place);
         }
       }
@@ -181,7 +182,7 @@ export class Portal {
           await this.#shape(mould);
           return mould;
         } catch (error) {
-          if (!(error instanceof Setback) || error.message === "died") {
+          if (!(error instanceof Setback) || body.hasDied || error.message === "died") {
             throw error;
           }
           this.#note("no mould here", { why: error.message });
@@ -287,23 +288,33 @@ export class Portal {
       this.#failures = 0;
       this.#note("the portal is lit", { at: String(this.#known.frame.inside) });
     } catch (error) {
-      if (error instanceof Setback && error.message !== "died" && this.#known.frame !== undefined) {
+      if (error instanceof Setback && !this.#body.hasDied && error.message !== "died" ) {
         this.#failures += 1;
-        if (this.#failures >= TRIES) {
-          await this.#takeApart(this.#known.frame);
+        if (this.#known.frame === undefined) {
+          this.#leaveMould();
+        } else if (this.#failures >= TRIES) {
           this.#failures = 0;
+          await this.#takeApart(this.#known.frame);
+          this.#leaveMould();
         }
       }
       throw error;
     }
   }
 
+  /** The next frame starts from where the player is then, and not from the mould again. */
+  #leaveMould(): void {
+    this.#known.mould = undefined;
+    this.#known.rim = undefined;
+  }
+
   async #chooseFrame(): Promise<Frame> {
     const body = this.#body;
-    if (this.#known.mould !== undefined) {
-      await body.goTo(this.#known.mould.stand);
+    const { mould, rim } = this.#known;
+    if (mould !== undefined) {
+      await body.goTo(mould.stand);
     }
-    const { x, z } = this.#known.rim?.ahead.scaled(-1) ?? HEADINGS[0]!;
+    const { x, z } = rim?.ahead.scaled(-1) ?? HEADINGS[this.#failures % HEADINGS.length]!;
     for (let left = FRAME_DISTANCE; left > 0; left -= 1) {
       await body.tunnel(x, z, 0);
     }
@@ -344,7 +355,6 @@ export class Portal {
   async #takeApart(frame: Frame): Promise<void> {
     const body = this.#body;
     this.#note("takes the frame apart");
-    this.#known.frame = undefined;
     for (const { from, at } of frameBlocks(frame).toReversed()) {
       if (this.#isObsidian(at)) {
         await body.stepTo(from, false, CENTRED);
@@ -353,6 +363,7 @@ export class Portal {
         await body.pickUp(["obsidian"], 5, at);
       }
     }
+    this.#known.frame = undefined;
   }
 
   /** Strikes fire on the obsidian under a portal's lowest block, unless the portal is lit. */
@@ -383,11 +394,11 @@ export class Portal {
       await this.#goThrough(inside, true);
       this.#failures = 0;
     } catch (error) {
-      if (error instanceof Setback && error.message !== "died") {
+      if (error instanceof Setback && !this.#body.hasDied && error.message !== "died") {
         this.#failures += 1;
         if (this.#failures >= 2 * TRIES) {
-          this.#note("gives the portal up");
-          this.#known.frame = undefined;
+          // Building looks after it, and takes it apart if that doesn't work either.
+          this.#note("goes over the portal again");
           this.#known.isLit = false;
           this.#failures = 0;
         }
@@ -443,7 +454,8 @@ export class Portal {
     }
     const further = seenBlocks(bot, NETHER_GROUND, 16, 10).find((at) => !body.canReach(at));
     if (further === undefined) {
-      throw new Setback("sees no netherrack");
+      // Under other ground there is netherrack too.
+      return body.tunnelToOneOf(HEADINGS, -1);
     }
     await body.walkNear(further, 2, 15);
   }
@@ -453,24 +465,13 @@ export class Portal {
     const sides = body.block(gate).getProperties().axis === "x" ? [new Vec3(0, 0, 1), new Vec3(0, 0, -1)] : [new Vec3(1, 0, 0), new Vec3(-1, 0, 0)];
     // A side with ground to stand on comes first.
     const isGround = (side: Vec3) => body.isSolid(gate.plus(side).plus(DOWN)) && !body.isSolid(gate.plus(side));
-    let why = "";
-    for (const { x, z } of sides.toSorted((one, other) => Number(isGround(other)) - Number(isGround(one)))) {
-      try {
-        return await body.tunnel(x, z, 0);
-      } catch (error) {
-        if (!(error instanceof Setback) || error.message === "died") {
-          throw error;
-        }
-        why = error.message;
-      }
-    }
-    throw new Setback(`no way out of the portal: ${why}`);
+    await body.tunnelToOneOf(sides.toSorted((one, other) => Number(isGround(other)) - Number(isGround(one))), 0);
   }
 
   /** Goes back through the portal it came out of. */
   async leave(): Promise<void> {
     const body = this.#body;
-    const gate = this.#known.gate!;
+    const gate = this.#known.gate ??= body.feet();
     const outside = HEADINGS.map((side) => gate.plus(side)).toSorted((one, other) => one.distanceTo(body.feet()) - other.distanceTo(body.feet()))
       .find((at) => !body.isSolid(at) && body.block(at).name !== "nether_portal" && body.isSolid(at.plus(DOWN)));
     if (outside !== undefined) {

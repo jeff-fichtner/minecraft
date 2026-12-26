@@ -160,19 +160,23 @@ function untilGear(carried: Carried): Task | undefined {
   return carried("iron_ingot") < wanted ? smeltOrWood(carried) : undefined;
 }
 
+const PICKAXES = ["wooden_pickaxe", "stone_pickaxe", "iron_pickaxe", "diamond_pickaxe"];
+
 /**
  * What to do next, from what the player carries and where it stands, so that a death or a failed step needs no plan of its
  * own.
  */
 export function nextTask({ carried, isInNether, wasInNether, hasPortal, obsidianPlaced }: Standing): Task {
   const hasProof = carried(NETHER_PROOF) > 0;
+  // Without a pickaxe there is nothing to take along from there.
+  const canGetProof = PICKAXES.some((name) => carried(name) > 0);
   if (isInNether) {
-    return hasProof ? "out of the Nether" : "look around the Nether";
+    return hasProof || !canGetProof ? "out of the Nether" : "look around the Nether";
   }
   if (wasInNether && hasProof) {
     return "done";
   }
-  if (hasPortal) {
+  if (hasPortal && (hasProof || canGetProof)) {
     return "into the Nether";
   }
   const hasDiamondPickaxe = carried("diamond_pickaxe") > 0;
