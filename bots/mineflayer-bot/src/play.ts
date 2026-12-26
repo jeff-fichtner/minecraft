@@ -1,6 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
 import { Body, DeadEnd, HEADINGS, MEATS, Over, REACH, Setback, type Note } from "./body.ts";
+import { chooseCourse } from "./course.ts";
 import type { Memory } from "./memory.ts";
 import {
   canSaw, DIAMONDS, gearToMake, ironWanted, LOGS, missingGear, nextTask, OBSIDIAN, ORES, PLANKS, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task,
@@ -30,6 +31,8 @@ const DRY_STEPS = 40;
 const WATER_SIGHT = 48;
 const MOST_FURNACES = 3;
 const ORES_IN_A_FURNACE = 5;
+/** So many steps it goes back when it is shut in. */
+const WAY_BACK = 30;
 /** How often it sets out for the things it lost in a death. */
 const TRIES_FOR_LOST = 3;
 /** What makes going back for them worth it. */
@@ -44,6 +47,11 @@ const STUCK_DISTANCE = 2;
 const CLIMB = 8;
 const AFTER_CLICKS = 400;
 
+interface Load {
+  name: string;
+  count: number;
+}
+
 /** Plays from an empty inventory to the Nether and back. */
 export class Player {
   readonly bot: Bot;
@@ -53,10 +61,6 @@ export class Player {
   readonly #note: Note;
   #heading = 0;
   readonly #givenUp = new Set<string>();
-  /** How many steps to go on level ground before going down again. */
-  #detour = 0;
-  #deadEnds = 0;
-  #failures = 0;
   #drySteps = 0;
   #steps = 0;
 
@@ -182,8 +186,8 @@ export class Player {
       }
       const at = this.bot.entity.position.clone();
       this.#note("setback", { task, why: error.message, at: String(at.floored()), health: this.bot.health, food: this.bot.food });
-      if (error instanceof DeadEnd && error.fluid !== undefined) {
-        this.#rememberFluid(error.fluid);
+      if (error instanceof DeadEnd && error.cause !== undefined) {
+        this.#rememberFluid(error.cause);
       }
       await wait(250);
       if (at.distanceTo(this.#stuckAt) > STUCK_DISTANCE) {
@@ -476,7 +480,7 @@ export class Player {
   async #onward(height: number): Promise<void> {
     const body = this.#body;
     const { y } = body.feet();
-    const dy = y > height ? -1 : y < height - TOO_DEEP ? 1 : 0;
+    const wanted = y > height ? -1 : y < height - TOO_DEEP ? 1 : 0;
     await body.lookOut();
     await body.tidy();
     this.#steps += 1;
@@ -490,27 +494,35 @@ export class Player {
     if (this.bot.health <= 9 && this.bot.food >= 18) {
       await body.rest();
     }
-    const { x, z } = HEADINGS[this.#heading]!;
+    const course = chooseCourse(body.feet(), HEADINGS, this.#heading, wanted, this.#known.blocked);
+    if (course === undefined) {
+      return this.#getAway();
+    }
+    this.#heading = course.heading;
+    const { x, z } = HEADINGS[course.heading]!;
     try {
-      await body.tunnel(x, z, this.#detour > 0 ? 0 : dy);
-      this.#detour = Math.max(0, this.#detour - 1);
-      this.#failures = 0;
+      await body.tunnel(x, z, course.dy);
     } catch (error) {
-      this.#turn();
-      if (error instanceof DeadEnd) {
-        // Around it, and further around each time.
-        this.#deadEnds += 1;
-        this.#detour = Math.min(6 * this.#deadEnds, 30);
-        await body.goBack(3);
-      }
-      this.#failures += 1;
-      if (this.#failures >= HEADINGS.length) {
-        this.#failures = 0;
-        this.#note("goes back");
-        await body.goBack(10);
+      if (error instanceof Setback && error.message !== "died") {
+        const cause = error instanceof DeadEnd ? error.cause : undefined;
+        this.#known.blocked.push(cause?.at ?? body.feet().offset(x, course.dy, z));
       }
       throw error;
     }
+  }
+
+  /** Where every way on is blocked, goes back the way it came, far enough to see other ways. */
+  async #getAway(): Promise<void> {
+    const body = this.#body;
+    const here = body.feet();
+    const way = body.ways().between(body.ways().nearest(here)!, this.#known.home!);
+    this.#note("is shut in", { at: String(here), wayBack: way?.length });
+    this.#turn();
+    if (way !== undefined && way.length > WAY_BACK) {
+      return body.goTo(way[WAY_BACK]!);
+    }
+    // Something that is in the way may be gone, or have been a mistake.
+    this.#known.blocked.length = 0;
   }
 
   /** Tunnels towards a block until the player can reach and see it. */
@@ -545,28 +557,32 @@ export class Player {
     if (meat !== undefined && carried("furnace") > count) {
       loads.push({ name: meat, count: carried(meat) });
     }
-    await this.#smeltLoads(loads, Math.max(...loads.map((load) => load.count)));
+    await this.#smeltLoads(loads);
     this.#note("smelted", { ingots: carried("iron_ingot") });
   }
 
-  /** Puts down a furnace for each load, one after the other, waits for the largest, and takes them along again. */
-  async #smeltLoads([load, ...others]: { name: string; count: number }[], largest: number): Promise<void> {
-    const body = this.#body;
+  /** Puts down a furnace for each load, one after the other, waits, empties them all, and takes them along again. */
+  async #smeltLoads([load, ...others]: Load[], burning: { load: Load; block: Block }[] = []): Promise<void> {
     if (load === undefined) {
-      for (let left = largest * SMELT_SECONDS; left > 0; left -= 1) {
-        await wait(1000);
-        await body.lookOut();
-      }
-      return;
+      return this.#emptyFurnaces(burning);
     }
     const fuel = await this.#fuelFor(load.count);
     const id = (name: string) => this.bot.registry.itemsByName[name]!.id;
-    await body.withPlaced("furnace", async (block) => {
+    await this.#body.withPlaced("furnace", async (block) => {
       await this.#atFurnace(block, async (furnace) => {
         await furnace.putFuel(id(fuel.name), null, fuel.count);
         await furnace.putInput(id(load.name), null, load.count);
       });
-      await this.#smeltLoads(others, largest);
+      await this.#smeltLoads(others, [...burning, { load, block }]);
+    });
+  }
+
+  async #emptyFurnaces(burning: { load: Load; block: Block }[]): Promise<void> {
+    for (let left = Math.max(...burning.map(({ load }) => load.count)) * SMELT_SECONDS; left > 0; left -= 1) {
+      await wait(1000);
+      await this.#body.lookOut();
+    }
+    for (const { load, block } of burning) {
       await this.#atFurnace(block, async (furnace) => {
         for (let left = SMELT_SPARE_SECONDS; left > 0 && (furnace.outputItem()?.count ?? 0) < load.count; left -= 1) {
           await wait(1000);
@@ -575,7 +591,7 @@ export class Player {
           await furnace.takeOutput();
         }
       });
-    });
+    }
   }
 
   /** Coal for so many things in a furnace, or else planks, as far as they go. */

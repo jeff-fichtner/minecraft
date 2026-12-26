@@ -129,7 +129,7 @@ export class Portal {
       try {
         return await this.#approach(at);
       } catch (error) {
-        const fluid = error instanceof DeadEnd ? error.fluid : undefined;
+        const fluid = error instanceof DeadEnd ? error.cause : undefined;
         if (fluid?.name !== "lava" || fluid.at.y <= at.y) {
           throw error;
         }

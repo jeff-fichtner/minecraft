@@ -37,6 +37,8 @@ export class Memory {
   home: Vec3 | undefined;
   /** What it has got to so far. */
   readonly reached = new Set<string>();
+  /** Water, lava, drops and whatever else a tunnel had to end at. */
+  readonly blocked: Vec3[] = [];
   water: Seen[] = [];
   lava: Seen[] = [];
   /** Where there is no lava left that can be got at. */

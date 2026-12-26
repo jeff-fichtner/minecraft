@@ -7,6 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
+    "test:game": "node --env-file=.env --test \"test/game/*.test.ts\"",
     "check": "npm run typecheck && npm test",
     "play": "node --env-file=.env src/runs.ts"
   },

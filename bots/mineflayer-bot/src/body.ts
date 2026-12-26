@@ -15,12 +15,12 @@ const { Movements, pathfinder, goals: goalKinds } = pathfinding;
 export class Setback extends Error {}
 /** There is water, lava or a deep drop this way, so the tunnel has to go around. */
 export class DeadEnd extends Setback {
-  /** The water or lava behind the block that was opened, if that is what is in the way. */
-  readonly fluid: { name: string; at: Vec3 } | undefined;
+  /** What is in the way, and where, if that is known. */
+  readonly cause: { name: string; at: Vec3 } | undefined;
 
-  constructor(why: string, fluid?: { name: string; at: Vec3 }) {
+  constructor(why: string, cause?: { name: string; at: Vec3 }) {
     super(why);
-    this.fluid = fluid;
+    this.cause = cause;
   }
 }
 /** The game is over for now: time ran out, or the player has to leave. */
@@ -118,6 +118,8 @@ export class Body {
     // It would place blocks against sides the player can't see.
     moves.scafoldingBlocks = [];
     moves.allow1by1towers = false;
+    // Running makes hungry, and there is little to eat below ground.
+    moves.allowSprinting = false;
     bot.pathfinder.setMovements(moves);
     bot.pathfinder.thinkTimeout = 4000;
     bot.on("death", () => {
@@ -480,7 +482,7 @@ export class Body {
     await this.lookOut();
     const block = this.block(at);
     if (block.diggable && (block.hardness ?? 0) > HARDEST && !this.canHarvest(block.name)) {
-      throw new DeadEnd(`${block.name} at ${at}`);
+      throw new DeadEnd(`${block.name} at ${at}`, { name: block.name, at });
     }
     if (!block.diggable) {
       throw new Setback(`${block.name} can't be dug`);
@@ -681,7 +683,7 @@ export class Body {
     const hasFloor = landing !== undefined || this.isSolid(floor);
     if (!hasFloor) {
       if (dy === -1 && !neighbours(floor).some((next) => this.isSolid(next))) {
-        throw new DeadEnd(`a deep drop at ${to}`);
+        throw new DeadEnd(`a deep drop at ${to}`, { name: "drop", at: to });
       }
       await this.fill(floor);
     }
