@@ -1,0 +1,36 @@
+import { createBot, type Bot } from "mineflayer";
+import { GameServer } from "../../../server/game-server.mts";
+import { setting } from "./settings.ts";
+
+export const NAME = "Claude";
+/** Together with what Java needs beside its heap and with this program, this stays under TAKES. */
+const MEMORY = ["-Xmx500M", "-XX:MaxMetaspaceSize=160M", "-XX:ReservedCodeCacheSize=80M", "-XX:+UseSerialGC"];
+const LONGEST_JOIN = 120;
+const TAKES = 1000 * 1024 ** 2;
+
+export function startWorld(folder: string, properties: Record<string, string>, goesOn = false): Promise<GameServer> {
+  return GameServer.start({
+    folder, goesOn, jar: setting("MINECRAFT_PLAY_SERVER_JAR"), javaHome: setting("JAVA_HOME"), memory: MEMORY, takes: TAKES,
+    properties: { "gamemode": "survival", "difficulty": "normal", "view-distance": "7", "simulation-distance": "5", ...properties },
+  });
+}
+
+export async function joinWorld(port: number): Promise<Bot> {
+  const bot = createBot({ host: "127.0.0.1", port, username: NAME, auth: "offline", version: "26.1.2" });
+  const problem = new Promise<never>((_, failed) => {
+    bot.once("error", failed);
+    bot.once("kicked", (why) => failed(new Error(`kicked: ${JSON.stringify(why)}`)));
+    bot.once("end", (why) => failed(new Error(`the connection closed: ${why}`)));
+    setTimeout(() => failed(new Error(`the player isn't in the world after ${LONGEST_JOIN} seconds`)), LONGEST_JOIN * 1000).unref();
+  });
+  // After joining nobody waits for it any more.
+  problem.catch(() => {});
+  try {
+    await Promise.race([new Promise<void>((done) => bot.once("spawn", done)), problem]);
+    await Promise.race([bot.waitForChunksToLoad(), problem]);
+  } catch (error) {
+    bot.quit();
+    throw error;
+  }
+  return bot;
+}

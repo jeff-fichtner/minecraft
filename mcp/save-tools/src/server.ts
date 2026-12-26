@@ -15,7 +15,7 @@ import { OVERWORLD, type World } from "./world/world.ts";
 
 const config = loadConfig();
 const gameData = GameData.load(config.gameData);
-const server = new McpServer({ name: "minecraft-save-tools", version: "0.1.0" });
+const server = new McpServer({ name: "minecraft-saves", version: "0.1.0" });
 
 const answer = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value, null, 1) }] });
 
