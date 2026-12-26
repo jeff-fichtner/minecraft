@@ -4,7 +4,7 @@ import { Vec3 } from "vec3";
 import { type Body, CENTRED, DeadEnd, HEADINGS, type Note, Setback } from "./body.ts";
 import type { Frame, Memory, Mould, Rim, Seen } from "./memory.ts";
 import { NETHER_PROOF } from "./needs.ts";
-import { isClearTo, seenBlocks } from "./sight.ts";
+import { isClearTo, seenBlocks, seesEntity } from "./sight.ts";
 
 const DOWN = new Vec3(0, -1, 0);
 const UP = new Vec3(0, 1, 0);
@@ -423,10 +423,8 @@ export class Portal {
       await this.#stepOut(body.feet());
     }
     const outside = body.feet();
-    this.#note("looks around the Nether", {
-      at: String(outside),
-      mobs: Object.values(bot.entities).filter((entity) => entity !== bot.entity && entity.type !== "object" && entity.position.distanceTo(bot.entity.position) < 32).map(({ name }) => name).join(", "),
-    });
+    const mobs = Object.values(bot.entities).filter((entity) => entity !== bot.entity && ["mob", "hostile", "passive", "animal"].includes(entity.type) && seesEntity(bot, entity));
+    this.#note("looks around the Nether", { at: String(outside), mobs: mobs.map(({ name }) => name).join(", ") });
     const isPart = (at: Vec3) => at.distanceTo(this.#known.gate!) < 1.5 || at.equals(outside.plus(DOWN));
     for (const at of seenBlocks(bot, NETHER_GROUND, 5, 30).filter((one) => body.canReach(one) && !isPart(one)).slice(0, TRIES)) {
       try {

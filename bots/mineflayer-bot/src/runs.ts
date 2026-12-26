@@ -12,7 +12,7 @@ import { joinWorld, NAME, startWorld } from "./world.ts";
 
 const LONGEST_MINUTES = 120;
 /** What the server says of a player who has been to the Nether and is back with something from there. */
-const IS_BACK = `execute in minecraft:overworld if entity @a[name=${NAME},distance=0..] if items entity ${NAME} container.* ${NETHER_PROOF}`;
+const IS_BACK = `execute in minecraft:overworld if entity @a[name=${NAME},distance=0..,advancements={minecraft:story/enter_the_nether=true}] if items entity ${NAME} container.* ${NETHER_PROOF}`;
 const ADVANCEMENT = /has made the advancement \[([^\]]+)\]/g;
 /** What the game calls it when the server goes down or doesn't hear from the player: not something the player did. */
 const SERVER_TROUBLE = /server_shutdown|disconnect\.timeout/;

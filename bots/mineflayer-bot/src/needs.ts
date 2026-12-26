@@ -5,6 +5,8 @@ export interface Standing {
   carried: Carried;
   /** Whether the player is in the Nether now. */
   isInNether: boolean;
+  /** Whether it has been there. Netherrack alone doesn't say so: it lies around ruined portals in the overworld too. */
+  wasInNether: boolean;
   /** Whether it knows a way into the Nether that it made. */
   hasPortal: boolean;
   /** Obsidian in a frame it is building. */
@@ -162,12 +164,12 @@ function untilGear(carried: Carried): Task | undefined {
  * What to do next, from what the player carries and where it stands, so that a death or a failed step needs no plan of its
  * own.
  */
-export function nextTask({ carried, isInNether, hasPortal, obsidianPlaced }: Standing): Task {
-  const hasBeenThere = carried(NETHER_PROOF) > 0;
+export function nextTask({ carried, isInNether, wasInNether, hasPortal, obsidianPlaced }: Standing): Task {
+  const hasProof = carried(NETHER_PROOF) > 0;
   if (isInNether) {
-    return hasBeenThere ? "out of the Nether" : "look around the Nether";
+    return hasProof ? "out of the Nether" : "look around the Nether";
   }
-  if (hasBeenThere) {
+  if (wasInNether && hasProof) {
     return "done";
   }
   if (hasPortal) {

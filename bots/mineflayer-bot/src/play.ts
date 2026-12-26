@@ -91,7 +91,9 @@ export class Player {
         this.#noteSteps();
         this.#noticeDeath();
         const isInNether = this.bot.game.dimension === "the_nether";
-        const task = nextTask({ carried, isInNether, hasPortal: this.#portal.isBuilt, obsidianPlaced: this.#portal.placed });
+        const task = nextTask({
+          carried, isInNether, wasInNether: this.#known.reached.has("Nether"), hasPortal: this.#portal.isBuilt, obsidianPlaced: this.#portal.placed,
+        });
         this.#hasValuables = WORTH_FETCHING.some((name) => carried(name) > 0);
         if (task !== this.#task) {
           this.#note("task", { task, carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
@@ -246,7 +248,7 @@ export class Player {
 
   /** Whether something else is due by now. */
   #nextWithout(task: Task): boolean {
-    return nextTask({ carried: this.#body.carried, isInNether: false, hasPortal: false, obsidianPlaced: 0 }) !== task;
+    return nextTask({ carried: this.#body.carried, isInNether: false, wasInNether: false, hasPortal: false, obsidianPlaced: 0 }) !== task;
   }
 
   #rememberFluid({ name, at }: { name: string; at: Vec3 }): void {

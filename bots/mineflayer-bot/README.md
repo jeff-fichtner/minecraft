@@ -1,6 +1,6 @@
 # Player bot
 
-Plays Minecraft by itself as an ordinary player: from an empty inventory in a new world to an iron pickaxe. It joins a server
+Plays Minecraft by itself as an ordinary player: from an empty inventory in a new world to the Nether and back. It joins a server
 on this computer only, on [Mineflayer](https://github.com/PrismarineJS/mineflayer) (MIT). Mineflayer's releases go up to
 Minecraft 26.1, so it plays on Mojang's 26.1.2 server.
 
@@ -14,10 +14,10 @@ after reading https://aka.ms/MinecraftEULA.
 
 ## Playing
 
-`npm run play -- <name> <worlds> [seeds]` makes that many new worlds, one after the other, and plays each for at most 30
-minutes. Without seeds they are random. A folder with the run's name keeps each world, what the player did
-(`world-1.jsonl`), what the server said (`world-1-server.log`) and `results.json`. Started again under the same name, a run
-gets more worlds; with 0 worlds it only adds up what is there.
+`npm run play -- <name> <worlds> [seeds]` makes that many new worlds, one after the other, and plays each for at most two
+hours. Without seeds they are random. A folder with the run's name keeps each world, what the player did
+(`world-1.jsonl`), what the server said (`world-1-server.log`) and `results.json`, with the minute each step was reached. Started
+again under the same name, a run gets more worlds; with 0 worlds it only adds up what is there.
 
 Every world that was begun is in the results; one this program was stopped in is added at the next start of the run. A world
 that something other than the player ended, like a server that went down or this program being stopped, is marked
@@ -30,16 +30,26 @@ ended by force does its server stay.
 
 ## What it does
 
-From what it carries it decides what is next (`src/needs.ts`): wood, a wooden pickaxe, stone by a staircase down, stone tools
-and a furnace, iron, smelting, an iron pickaxe. A failed step or a death needs no plan of its own: the same question is asked
-again.
+From what it carries it decides what is next (`src/needs.ts`). A failed step or a death needs no plan of its own: the same
+question is asked again.
 
-For iron it goes down a staircase to height 16, where there is most of it below the mountains, then along a tunnel, and takes
-the ore it sees on the way. Water, lava and deep drops are closed off and gone around. Where nothing works it moves a block
-aside, or climbs.
+1. **Iron pickaxe**: wood, a wooden pickaxe, stone by a staircase down, stone tools and a furnace, three iron.
+2. **Iron gear**: 32 more iron for a shield, two buckets, armour, and flint and steel. It looks at height 16, where there is most
+   of it below the mountains, and smelts 16 at a time in several furnaces. Coal, gravel for the flint, and water for a bucket it
+   takes when it comes upon them.
+3. **Diamond pickaxe**: three diamonds, at height -58. Stone pickaxes do the digging, the iron one is kept for the diamonds.
+4. **Obsidian**: it goes to lava it has seen, and stands above it at its edge. In the wall of its tunnel it digs a niche with a hole
+   in the floor. One bucket of lava goes into the hole and water over it, which makes one obsidian: ten times.
+5. **Portal**: a frame without corners, in the rock beside the tunnel, lit with flint and steel.
+6. **Nether**: it steps out of the portal, notes which mobs it sees, takes a piece of netherrack, and goes back through.
 
-It fights what attacks it, at arm's length, takes meat along when it sees animals near its first trees, and eats and rests
-when it is hurt.
+Below ground it digs its own tunnels. Water, lava and deep drops are closed off and remembered, and the next tunnel is laid
+around them (`src/course.ts`), or below or above when they are on all sides. It remembers the ways it has gone (`src/ways.ts`),
+and finds back by them to lava and water it saw, and to where it died: what it carried lies there, and is worth going back for
+unless it fell into lava.
+
+It fights what attacks it, at arm's length, with its shield up between the blows against arrows and creepers. It takes meat
+along when it sees animals near its first trees, cooks it with the iron, and eats and rests when it is hurt.
 
 ## What it may know
 
@@ -53,12 +63,17 @@ about all the blocks nearby, those inside the rock too, so:
 - **It doesn't plan through rock.** The path planner knows the ground around the player, seen or not, but digs through nothing
   but leaves and places nothing. Tunnels go straight on, or to ore it has seen.
 - **It stops before water, lava or a drop that is behind the block it just opened**, as a player who looks into the hole does.
-- **An iron pickaxe counts when the server finds it** in the player's inventory.
+- **Lava it dips up is lava it sees**, or lies under lava that flows, where it dips on the off chance as a player would.
+- **It has been to the Nether and back when the server finds it** in the overworld again, with netherrack
+  and with the advancement for entering the Nether.
 
 ## Files
 
 - `src/needs.ts`: what is next.
-- `src/play.ts`: how each of those is done.
+- `src/play.ts`: how each of those is done, up to the diamond pickaxe.
+- `src/portal.ts`: obsidian, the portal, and the Nether.
+- `src/course.ts`, `src/ways.ts`: which way to dig on, and the way back.
+- `src/memory.ts`: what the player remembers of its world.
 - `src/body.ts`: walking, digging, placing, picking up, fighting and resting.
 - `src/sight.ts`: what the player can see.
 - `src/runs.ts`: new worlds, one after the other, and what came of them.
@@ -66,4 +81,7 @@ about all the blocks nearby, those inside the rock too, so:
 
 ## Checks
 
-`npm run check` checks the types and runs the tests of what is next and of what can be seen. They start no server.
+`npm run check` checks the types and runs the tests that start no server: of what is next, what can be seen, and the ways.
+
+`npm run test:game` lets the player play the late steps in new worlds, with its gear given to it: from lava and water to the Nether
+and back, and back down for its things after a death. It takes about ten minutes and the memory of one server.

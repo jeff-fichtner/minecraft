@@ -55,7 +55,7 @@ const isTrue = async (server: GameServer, command: string) => /Test passed/.test
 
 test("from lava and water to a portal, the Nether and back", async () => {
   await playOn(12, prepare, (server) =>
-    isTrue(server, `execute in minecraft:overworld if entity @a[name=${NAME},distance=0..] if items entity ${NAME} container.* netherrack`));
+    isTrue(server, `execute in minecraft:overworld if entity @a[name=${NAME},distance=0..,advancements={minecraft:story/enter_the_nether=true}] if items entity ${NAME} container.* netherrack`));
 });
 
 /** So far down its own staircase the player dies. */

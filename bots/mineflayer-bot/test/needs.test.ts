@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { gearToMake, ironWanted, nextTask, type Standing, stoneTools } from "../src/needs.ts";
 
 const carrying = (items: Record<string, number>, standing: Partial<Standing> = {}) =>
-  nextTask({ carried: (name) => items[name] ?? 0, isInNether: false, hasPortal: false, obsidianPlaced: 0, ...standing });
+  nextTask({ carried: (name) => items[name] ?? 0, isInNether: false, wasInNether: false, hasPortal: false, obsidianPlaced: 0, ...standing });
 
 test("an empty inventory starts with wood", () => {
   assert.equal(carrying({}), "wood");
@@ -92,6 +92,7 @@ test("through the portal, out of it, and back with something from there", () => 
   assert.equal(carrying(READY, { hasPortal: true }), "into the Nether");
   assert.equal(carrying(READY, { hasPortal: true, isInNether: true }), "look around the Nether");
   assert.equal(carrying({ netherrack: 1 }, { hasPortal: true, isInNether: true }), "out of the Nether");
-  assert.equal(carrying({ netherrack: 1 }, { hasPortal: true }), "done");
+  assert.equal(carrying({ netherrack: 1 }, { hasPortal: true, wasInNether: true }), "done");
+  assert.equal(carrying({ netherrack: 1 }, { hasPortal: true }), "into the Nether", "netherrack from a ruined portal");
   assert.equal(carrying({}, { hasPortal: true }), "into the Nether");
 });
