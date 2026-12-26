@@ -41,6 +41,9 @@ const PEACEFUL_HOSTILES = ["enderman", "zombified_piglin"];
 /** Seconds without a blow after which a mob is out of reach, and how long it is then left alone. */
 const NO_BLOW = 8;
 const LEFT_ALONE = 15;
+/** Milliseconds the path planner thinks at a time, and when it found nothing in that. */
+const THINKS = 40;
+const THINKS_HARD = 1500;
 /** What is cheap to leave behind in a hole. */
 const FILLERS = [...STONES, "dirt", "andesite", "diorite", "granite", "tuff", "cobbled_deepslate"];
 /** The one to use up first comes first. */
@@ -133,9 +136,13 @@ export class Body {
     return eyes(this.bot).distanceTo(at.offset(0.5, 0.5, 0.5)) <= REACH;
   }
 
+  #hasToLeave(): boolean {
+    return !this.#hasPlaced && this.#isOver();
+  }
+
   /** Before each thing the player does: whoever attacks comes first. It doesn't leave while its table or furnace stands. */
   async lookOut(): Promise<void> {
-    if (!this.#hasPlaced && this.#isOver()) {
+    if (this.#hasToLeave()) {
       throw new Over();
     }
     if (this.#isDead) {
@@ -273,11 +280,12 @@ export class Body {
     const { bot } = this;
     const end = Date.now() + seconds * 1000;
     this.#trail = [];
+    bot.pathfinder.tickTimeout = THINKS;
     while (Date.now() < end) {
       await this.lookOut();
       let isInterrupted = false;
       const watch = setInterval(() => {
-        if (this.#isDead || Date.now() > end || this.#isOver() || this.#attacker() !== null) {
+        if (this.#isDead || Date.now() > end || this.#hasToLeave() || this.#attacker() !== null) {
           isInterrupted = true;
           bot.pathfinder.setGoal(null);
         }
@@ -292,13 +300,19 @@ export class Body {
         clearInterval(watch);
         bot.pathfinder.setGoal(null);
       }
-      // The planner also ends without a word when it finds nowhere to go.
-      if (goal.isEnd(bot.entity.position.floored() as never)) {
+      // On mud or a path the player stands a little lower than the block it is in for the planner.
+      const at = bot.entity.position.floored();
+      if (goal.isEnd(at as never) || goal.isEnd(at.offset(0, 1, 0) as never)) {
         return;
       }
-      if (!isInterrupted) {
+      if (isInterrupted) {
+        continue;
+      }
+      // The planner also ends without a word when it hasn't found anything nearer yet.
+      if (bot.pathfinder.tickTimeout === THINKS_HARD) {
         throw new Setback("no way there: the planner found none");
       }
+      bot.pathfinder.tickTimeout = THINKS_HARD;
     }
     throw new Setback(`not there after ${seconds} seconds`);
   }
@@ -500,12 +514,15 @@ export class Body {
     throw new Setback(`couldn't step to ${to}, is at ${bot.entity.position}`);
   }
 
-  /** Digs its way to something that lies nearby in the rock, until it is picked up. */
-  async #digTo(drop: Entity): Promise<void> {
+  /** Digs its way to something that lies nearby in the rock, until it is picked up or gone from where the player knows it. */
+  async #digTo(drop: Entity, isKnown: (drop: Entity) => boolean): Promise<void> {
     for (let left = 8; left > 0; left -= 1) {
       await wait(300);
       if (this.bot.entities[drop.id] === undefined) {
         return;
+      }
+      if (!isKnown(drop)) {
+        throw new Setback("it is out of sight");
       }
       const way = drop.position.floored().minus(this.feet());
       if (way.x === 0 && way.z === 0) {
@@ -531,7 +548,7 @@ export class Body {
       given.add(drop.id);
       try {
         if (dug !== undefined) {
-          await this.#digTo(drop);
+          await this.#digTo(drop, isKnown);
         } else {
           await this.walkNear(drop.position.floored(), 0, 4);
         }

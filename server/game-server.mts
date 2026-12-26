@@ -88,6 +88,8 @@ export class GameServer {
     this.port = port;
     this.world = world;
     process.stdout!.on("data", (data) => { this.#output += data; });
+    // A server that ended by itself doesn't read what it is told last. That it ended shows in its exit code.
+    process.stdin!.on("error", () => {});
     process.stderr!.on("data", (data) => { this.#output += data; });
   }
 

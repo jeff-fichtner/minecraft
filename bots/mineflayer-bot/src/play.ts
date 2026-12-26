@@ -32,6 +32,12 @@ export class Player {
   #deadEnds = 0;
   #failures = 0;
 
+  #task: Task | undefined;
+  /** Where the player failed last, and how often since it came there. */
+  #stuckAt = new Vec3(0, 0, 0);
+  #stuck = 0;
+  /** Whether it made the iron pickaxe before the game was over. */
+  #isMadeInTime = false;
   readonly #isOver: () => boolean;
 
   /** Once `isOver` says so, the player stops at the next thing it does. */
@@ -42,47 +48,51 @@ export class Player {
     this.#note = note;
   }
 
-  /** Gives back whether there is an iron pickaxe, which `isConfirmed` has to say as well. */
+  /** Gives back whether there is an iron pickaxe made in time, which `isConfirmed` has to say as well. */
   async play(isConfirmed: () => Promise<boolean>): Promise<boolean> {
-    let last: Task | undefined;
-    let stuckAt = this.bot.entity.position.clone();
-    let failures = 0;
-    while (!this.#isOver()) {
-      const task = nextTask(this.#body.carried);
-      if (task !== last) {
-        this.#note("task", { task, carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
-        last = task;
-      }
-      if (task === "done") {
-        if (await isConfirmed()) {
+    try {
+      while (!this.#isOver()) {
+        const task = nextTask(this.#body.carried);
+        if (task !== this.#task) {
+          this.#note("task", { task, carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
+          this.#task = task;
+        }
+        if (task !== "done") {
+          await this.#try(task);
+        } else if (await isConfirmed()) {
           return true;
+        } else {
+          await wait(1000);
         }
-        await wait(1000);
-        continue;
       }
-      try {
-        await this.#body.lookOut();
-        await this.#do(task);
-      } catch (error) {
-        if (error instanceof Over) {
-          return false;
-        }
-        if (!(error instanceof Setback)) {
-          throw error;
-        }
-        this.#note("setback", { task, why: error.message, at: String(this.bot.entity.position.floored()), health: this.bot.health, food: this.bot.food });
-        await wait(250);
-        if (this.bot.entity.position.distanceTo(stuckAt) > STUCK_DISTANCE) {
-          stuckAt = this.bot.entity.position.clone();
-          failures = 0;
-        }
-        failures += 1;
-        if (failures % STUCK_FAILURES === 0) {
-          await this.#moveAside(failures % (2 * STUCK_FAILURES) === 0);
-        }
+    } catch (error) {
+      if (!(error instanceof Over)) {
+        throw error;
       }
     }
-    return false;
+    return this.#isMadeInTime && await isConfirmed();
+  }
+
+  async #try(task: Exclude<Task, "done">): Promise<void> {
+    try {
+      await this.#body.lookOut();
+      await this.#do(task);
+    } catch (error) {
+      if (!(error instanceof Setback)) {
+        throw error;
+      }
+      const at = this.bot.entity.position.clone();
+      this.#note("setback", { task, why: error.message, at: String(at.floored()), health: this.bot.health, food: this.bot.food });
+      await wait(250);
+      if (at.distanceTo(this.#stuckAt) > STUCK_DISTANCE) {
+        this.#stuckAt = at;
+        this.#stuck = 0;
+      }
+      this.#stuck += 1;
+      if (this.#stuck % STUCK_FAILURES === 0) {
+        await this.#moveAside(this.#stuck % (2 * STUCK_FAILURES) === 0);
+      }
+    }
   }
 
   async #do(task: Exclude<Task, "done">): Promise<void> {
@@ -167,7 +177,11 @@ export class Player {
         return;
       }
       await body.walkNear(prey.position, 2, 12);
-      await body.strike(() => bot.entities[prey.id] ?? null, 12);
+      const inSight = () => {
+        const entity = bot.entities[prey.id];
+        return entity !== undefined && seesEntity(bot, entity) ? entity : null;
+      };
+      await body.strike(inSight, 12);
       await wait(300);
       await body.pickUp(MEATS, 8);
       this.#note("hunted", { prey: prey.name, meat: meat() });
@@ -255,6 +269,7 @@ export class Player {
     await body.withPlaced("crafting_table", async (table) => {
       for (const name of names) {
         await this.#craft(name, table);
+        this.#isMadeInTime ||= name === "iron_pickaxe" && !this.#isOver();
         this.#note("made", { item: name });
       }
     });

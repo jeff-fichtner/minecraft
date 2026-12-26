@@ -10,6 +10,8 @@ import { joinWorld, NAME, startWorld } from "./world.ts";
 
 const LONGEST_MINUTES = 30;
 const ADVANCEMENT = /has made the advancement \[([^\]]+)\]/g;
+/** What the game calls it when the server goes down or doesn't hear from the player: not something the player did. */
+const SERVER_TROUBLE = /server_shutdown|disconnect\.timeout/;
 const DEATH = new RegExp(`: (${NAME} (?!has |joined|left|lost|moved|was kicked)[^\\n\\r]+)`, "g");
 
 interface Result {
@@ -44,8 +46,15 @@ async function sit(folder: string, seed: string, played: number, note: (at: numb
   let watch: NodeJS.Timeout | undefined;
   let gotIron = false;
   let isShort = false;
+  let leave = () => {};
   /** What went wrong, and whether that was the player's own fault. */
   let problem: { what: string; isOwnFault: boolean } | undefined;
+  /** A fault nobody catches is one of the player's code. It ends this world, not the run. */
+  const onFault = (error: Error) => {
+    problem ??= { what: error.stack ?? String(error), isOwnFault: true };
+    leave();
+  };
+  process.on("uncaughtException", onFault);
   const time = () => played + Date.now() - start;
   try {
     const running = server = await startWorld(folder, { "level-seed": seed }, played > 0);
@@ -53,19 +62,33 @@ async function sit(folder: string, seed: string, played: number, note: (at: numb
     const player = bot = await joinWorld(running.port);
     let isGone = false;
     const gone = new Promise<false>((done) => {
-      player.once("end", (why) => {
+      leave = () => {
         isGone = true;
-        problem ??= { what: `the connection closed: ${why}`, isOwnFault: false };
         done(false);
+      };
+      player.once("end", (why) => {
+        problem ??= { what: `the connection closed: ${why}`, isOwnFault: false };
+        leave();
       });
     });
-    player.on("kicked", (why) => { problem ??= { what: `kicked: ${JSON.stringify(why)}`, isOwnFault: true }; });
+    player.on("kicked", (why) => {
+      const what = `kicked: ${JSON.stringify(why)}`;
+      problem ??= { what, isOwnFault: !SERVER_TROUBLE.test(what) };
+    });
     player.on("error", (error) => note(time(), "connection error", { why: error.message }));
     // The player leaves, and loads the world again later, rather than take memory other programs on this computer need.
     watch = setInterval(() => { isShort ||= freemem() < STAYS_FREE; }, 1000);
     const isOver = () => isGone || isShort || time() > LONGEST_MINUTES * 60_000;
     // What counts is what the server knows, not what the player believes.
-    const isConfirmed = async () => /Test passed/.test(await running.command(`execute if items entity ${NAME} container.* iron_pickaxe`));
+    const isConfirmed = async () => {
+      try {
+        return /Test passed/.test(await running.command(`execute if items entity ${NAME} container.* iron_pickaxe`));
+      } catch (error) {
+        problem ??= { what: `the server doesn't answer: ${(error as Error).message}`, isOwnFault: false };
+        leave();
+        return false;
+      }
+    };
     const playing = new Player(player, (what, more) => note(time(), what, more), isOver).play(isConfirmed);
     playing.catch((error: Error) => { problem ??= { what: error.stack ?? String(error), isOwnFault: true }; });
     gotIron = await Promise.race([playing, gone]);
@@ -74,10 +97,11 @@ async function sit(folder: string, seed: string, played: number, note: (at: numb
   } finally {
     clearInterval(watch);
   }
-  const milliseconds = Date.now() - start;
+  const milliseconds = server === undefined ? 0 : Date.now() - start;
   const ended = gotIron ? "iron pickaxe" : problem?.what ?? (isShort ? undefined : "time ran out");
   bot?.quit();
   await server?.stop();
+  process.off("uncaughtException", onFault);
   return { gotIron, milliseconds, said: server?.output ?? "", isBrokenOff: !gotIron && problem?.isOwnFault === false, ...(ended === undefined ? {} : { ended }) };
 }
 
@@ -120,9 +144,11 @@ function leftBehind(run: string, world: number): Result {
 }
 
 const [name, count, ...seeds] = process.argv.slice(2);
-if (name === undefined || !(Number(count) > 0)) {
-  throw new Error("Usage: npm run play -- <name of the run> <number of worlds> [seeds]");
+if (name === undefined || !/^\d+$/.test(count ?? "")) {
+  throw new Error("Usage: npm run play -- <name of the run> <number of worlds> [seeds]. With 0 worlds it only adds up what is there.");
 }
+// A setting that is missing stops the run here, not each of its worlds.
+["MINECRAFT_PLAY_SERVER_JAR", "JAVA_HOME"].forEach(setting);
 const run = join(setting("MINECRAFT_RUNS"), name);
 const list = join(run, "results.json");
 mkdirSync(run, { recursive: true });
@@ -141,7 +167,11 @@ for (; existsSync(join(run, `world-${world}.jsonl`)); world += 1) {
   }
 }
 for (let left = Number(count); left > 0; left -= 1, world += 1) {
-  add(await playWorld(run, world, seeds.shift() ?? String(randomBytes(6).readUIntBE(0, 6))));
+  const result = await playWorld(run, world, seeds.shift() ?? String(randomBytes(6).readUIntBE(0, 6)));
+  add(result);
+  if (result.isBrokenOff && result.minutes === 0) {
+    throw new Error("the server doesn't start");
+  }
 }
 const brokenOff = results.filter((result) => result.isBrokenOff).length;
 console.log(`${results.filter(({ gotIron }) => gotIron).length} of ${results.length - brokenOff}, and ${brokenOff} broken off`);

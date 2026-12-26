@@ -17,11 +17,11 @@ after reading https://aka.ms/MinecraftEULA.
 `npm run play -- <name> <worlds> [seeds]` makes that many new worlds, one after the other, and plays each for at most 30
 minutes. Without seeds they are random. A folder with the run's name keeps each world, what the player did
 (`world-1.jsonl`), what the server said (`world-1-server.log`) and `results.json`. Started again under the same name, a run
-gets more worlds.
+gets more worlds; with 0 worlds it only adds up what is there.
 
-Every world that was begun is in the results. One that something other than the player ended, like a server that didn't start
-or this program being stopped, is marked `isBrokenOff` and left out of the count. Being kicked, or a fault in the player,
-counts as not getting there.
+Every world that was begun is in the results; one this program was stopped in is added at the next start of the run. A world
+that something other than the player ended, like a server that went down or this program being stopped, is marked
+`isBrokenOff` and left out of the count. Being kicked for what it did, or a fault in the player, counts as not getting there.
 
 A server starts only when 4 GB of memory stays free beside it, and waits up to an hour for that. When less stays free while it
 plays, the player leaves the world once its table or furnace is packed up, and loads it again once there is room;
@@ -48,7 +48,7 @@ about all the blocks nearby, those inside the rock too, so:
 
 - **What it looks for, it has to see** (`src/sight.ts`): a clear line from its eyes to a side of the block, not through rock
   or lava, and in the dark no further than 6 blocks. The same goes for mobs and for what lies on the ground, except for what
-  fell where the player just dug: it digs to that.
+  lies where the player just dug: it digs to that.
 - **It places a block only against a side its crosshair gets to**, and leans over an edge for that.
 - **It doesn't plan through rock.** The path planner knows the ground around the player, seen or not, but digs through nothing
   but leaves and places nothing. Tunnels go straight on, or to ore it has seen.

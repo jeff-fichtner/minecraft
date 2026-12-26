@@ -7,6 +7,7 @@ const FACES = [new Vec3(0, 1, 0), new Vec3(0, -1, 0), new Vec3(1, 0, 0), new Vec
 /** How far a player makes out a block in the dark. */
 const DARK_SIGHT = 6;
 const LIT = 4;
+const isDark = (at: Block) => Math.max(at.light, at.skyLight) < LIT;
 
 export const neighbours = (at: Vec3) => FACES.map((face) => at.plus(face));
 export const eyes = (bot: Bot) => bot.entity.position.offset(0, 1.62, 0);
@@ -40,7 +41,7 @@ export function sees(bot: Bot, at: Vec3): boolean {
     if (toEye.dot(face) <= 0 || outside === null || outside.boundingBox === "block") {
       continue;
     }
-    if (toEye.norm() > DARK_SIGHT && Math.max(outside.light, outside.skyLight) < LIT) {
+    if (toEye.norm() > DARK_SIGHT && isDark(outside)) {
       continue;
     }
     const hit = firstBetween(bot, from, surface.minus(face.scaled(0.01)), OPAQUE);
@@ -67,6 +68,10 @@ export function seenBlocks(bot: Bot, names: string[], distance: number, most: nu
 }
 
 export function seesEntity(bot: Bot, entity: Entity): boolean {
+  const around = bot.blockAt(entity.position, false);
+  if (around === null || (entity.position.distanceTo(eyes(bot)) > DARK_SIGHT && isDark(around))) {
+    return false;
+  }
   return firstBetween(bot, eyes(bot), entity.position.offset(0, entity.height * 0.8, 0), OPAQUE) === null;
 }
 
