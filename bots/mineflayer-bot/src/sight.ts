@@ -1,4 +1,5 @@
 import type { Bot } from "mineflayer";
+import type { Block } from "prismarine-block";
 import type { Entity } from "prismarine-entity";
 import { Vec3 } from "vec3";
 
@@ -10,11 +11,19 @@ const LIT = 4;
 export const neighbours = (at: Vec3) => FACES.map((face) => at.plus(face));
 export const eyes = (bot: Bot) => bot.entity.position.offset(0, 1.62, 0);
 
-/** The first block on a straight line between two places, or null when the line is clear. */
-function firstBetween(bot: Bot, from: Vec3, to: Vec3): Vec3 | null {
+/** What nobody sees through, though a body goes into it. */
+const OPAQUE = ["lava", "powder_snow"];
+
+interface Ray {
+  intersect(shapes: number[][], at: Vec3): unknown;
+}
+
+/** The first block in the way on a straight line between two places, or null when the line is clear. */
+function firstBetween(bot: Bot, from: Vec3, to: Vec3, opaque: string[]): Vec3 | null {
   const way = to.minus(from);
   const distance = way.norm();
-  const hit = bot.world.raycast(from, way.scaled(1 / distance), distance) as { position: Vec3 } | null;
+  const isInTheWay = (block: Block, ray: Ray) => opaque.includes(block.name) || Boolean(ray.intersect(block.shapes, block.position));
+  const hit = bot.world.raycast(from, way.scaled(1 / distance), distance, isInTheWay as never) as { position: Vec3 } | null;
   return hit === null ? null : hit.position;
 }
 
@@ -34,7 +43,7 @@ export function sees(bot: Bot, at: Vec3): boolean {
     if (toEye.norm() > DARK_SIGHT && Math.max(outside.light, outside.skyLight) < LIT) {
       continue;
     }
-    const hit = firstBetween(bot, from, surface.minus(face.scaled(0.01)));
+    const hit = firstBetween(bot, from, surface.minus(face.scaled(0.01)), OPAQUE);
     if (hit === null || hit.equals(at)) {
       return true;
     }
@@ -58,5 +67,16 @@ export function seenBlocks(bot: Bot, names: string[], distance: number, most: nu
 }
 
 export function seesEntity(bot: Bot, entity: Entity): boolean {
-  return firstBetween(bot, eyes(bot), entity.position.offset(0, entity.height * 0.8, 0)) === null;
+  return firstBetween(bot, eyes(bot), entity.position.offset(0, entity.height * 0.8, 0), OPAQUE) === null;
+}
+
+/** Whether the player's crosshair gets to this side of a block. It goes through water and lava. */
+export function aimsAt(bot: Bot, at: Vec3, side: Vec3): boolean {
+  const from = eyes(bot);
+  const surface = at.offset(0.5, 0.5, 0.5).plus(side.scaled(0.5));
+  if (from.minus(surface).dot(side) <= 0) {
+    return false;
+  }
+  const hit = firstBetween(bot, from, surface.minus(side.scaled(0.01)), []);
+  return hit === null || hit.equals(at);
 }

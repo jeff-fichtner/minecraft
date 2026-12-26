@@ -16,10 +16,31 @@ export const PLANKS_FOR_THE_TRIP = 28;
 export const STONE_FOR_THE_TOOLS = 24;
 export const ORES = 3;
 
-const total = (carried: Carried, names: string[]) => names.reduce((sum, name) => sum + carried(name), 0);
-export const planksIn = (carried: Carried) => total(carried, PLANKS) + 4 * total(carried, LOGS);
+/** The planks of each kind of wood the player has or can saw. A recipe takes planks of one kind. */
+const planksByKind = (carried: Carried) => LOGS.map((log, kind) => carried(PLANKS[kind]!) + 4 * carried(log));
+export const planksIn = (carried: Carried) => planksByKind(carried).reduce((sum, planks) => sum + planks, 0);
+/** Whether the player has or can saw so many planks of one kind. */
+export const canSaw = (carried: Carried, planks: number) => planksByKind(carried).some((have) => have >= planks);
 export const stoneIn = (carried: Carried) => Math.max(...STONES.map(carried));
-export const sticksIn = (carried: Carried) => carried("stick") + 2 * planksIn(carried);
+
+/** Whether the wood is enough for all of these crafts, given by the planks each takes. */
+function affords(carried: Carried, crafts: number[]): boolean {
+  const left = planksByKind(carried);
+  return crafts.toSorted((one, other) => other - one).every((planks) => {
+    const kind = left.findIndex((have) => have >= planks);
+    if (kind >= 0) {
+      left[kind]! -= planks;
+    }
+    return kind >= 0;
+  });
+}
+
+const TABLE = 4;
+const WOODEN_PICKAXE = 3;
+const STICKS = 2;
+const FUEL = 2;
+const forTable = (carried: Carried) => carried("crafting_table") > 0 ? [] : [TABLE];
+const forSticks = (carried: Carried) => carried("stick") >= 2 ? [] : [STICKS];
 
 /** The stone tools still missing for the way to iron. */
 export function stoneTools(carried: Carried): string[] {
@@ -32,14 +53,15 @@ export function nextTask(carried: Carried): Task {
   if (carried("iron_pickaxe") > 0) {
     return "done";
   }
-  const hasTable = carried("crafting_table") > 0;
   const hasStonePickaxe = carried("stone_pickaxe") > 0;
-  const canMakeATool = sticksIn(carried) >= 2 && (hasTable || planksIn(carried) >= 5);
+  const canMakeATool = affords(carried, [...forTable(carried), ...forSticks(carried)]);
   if (carried("iron_ingot") >= ORES) {
     return canMakeATool ? "iron pickaxe" : "wood";
   }
   if (carried("iron_ingot") + carried("raw_iron") >= ORES && (hasStonePickaxe || carried("furnace") > 0)) {
-    return carried("coal") > 0 || planksIn(carried) >= 2 ? "smelt" : "wood";
+    const forFire = carried("coal") > 0 ? [] : [FUEL];
+    const forFurnace = carried("furnace") > 0 ? [] : forTable(carried);
+    return affords(carried, [...forFire, ...forFurnace]) ? "smelt" : "wood";
   }
   if (hasStonePickaxe) {
     return "iron ore";
@@ -50,5 +72,7 @@ export function nextTask(carried: Carried): Task {
   if (carried("wooden_pickaxe") > 0) {
     return "stone";
   }
-  return planksIn(carried) + (hasTable ? 4 : 0) >= PLANKS_FOR_THE_TRIP ? "wooden pickaxe" : "wood";
+  const forTheTrip = [...forTable(carried), WOODEN_PICKAXE, STICKS, STICKS, STICKS, STICKS, FUEL];
+  const hasTable = carried("crafting_table") > 0;
+  return planksIn(carried) + (hasTable ? TABLE : 0) >= PLANKS_FOR_THE_TRIP && affords(carried, forTheTrip) ? "wooden pickaxe" : "wood";
 }

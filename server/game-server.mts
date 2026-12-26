@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
 import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { constants, freemem, setPriority } from "node:os";
@@ -57,6 +58,22 @@ async function memoryIsFree(takes: number): Promise<void> {
   }
 }
 
+const running = new Set<ChildProcess>();
+let isGuarded = false;
+
+/** No server outlives the program that started it, unless that program is ended by force. */
+function guard(child: ChildProcess): void {
+  running.add(child);
+  child.once("exit", () => running.delete(child));
+  if (!isGuarded) {
+    isGuarded = true;
+    process.once("exit", () => running.forEach((one) => one.kill()));
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+      process.once(signal, () => process.exit(1));
+    }
+  }
+}
+
 /** A Minecraft server that only this computer can reach, with a world in a folder of its own. */
 export class GameServer {
   readonly port: number;
@@ -75,11 +92,11 @@ export class GameServer {
   }
 
   static async start({ folder, jar, javaHome, memory, takes, properties, world, prepare, goesOn = false }: ServerOptions): Promise<GameServer> {
-    await memoryIsFree(takes);
     const eula = join(dirname(jar), "eula.txt");
     if (!/^eula=true$/m.test(readFileSync(eula, "utf8"))) {
       throw new Error(`${eula} doesn't say the licence was accepted`);
     }
+    await memoryIsFree(takes);
     if (!goesOn) {
       mkdirSync(folder, { recursive: false });
     }
@@ -94,6 +111,12 @@ export class GameServer {
     writeFileSync(join(folder, "server.properties"), Object.entries(settings).map(([name, value]) => `${name}=${value}\n`).join(""));
     const java = join(javaHome, "bin", "java");
     const child = spawn(java, [...memory, `-DbundlerRepoDir=${dirname(folder)}`, "-jar", jar, "nogui"], { cwd: folder });
+    try {
+      await once(child, "spawn");
+    } catch (error) {
+      throw new Error(`${java} didn't start: ${(error as Error).message}`);
+    }
+    guard(child);
     // Whoever is using this computer comes first.
     setPriority(child.pid!, constants.priority.PRIORITY_BELOW_NORMAL);
     const server = new GameServer(child, port, copy);
@@ -111,12 +134,16 @@ export class GameServer {
       if (pattern.test(this.#output)) {
         return;
       }
-      if (this.#process.exitCode !== null) {
+      if (this.#hasEnded) {
         break;
       }
       await wait(50);
     }
     throw new Error(`the server didn't say ${pattern}: ${this.#output.slice(-2000)}`);
+  }
+
+  get #hasEnded(): boolean {
+    return this.#process.exitCode !== null || this.#process.signalCode !== null;
   }
 
   get output(): string {
@@ -140,7 +167,7 @@ export class GameServer {
 
   /** Saves the world and stops. */
   async stop(): Promise<void> {
-    if (this.#process.exitCode === null) {
+    if (!this.#hasEnded) {
       const closed = new Promise((done) => this.#process.once("exit", done));
       this.#process.stdin!.write("stop\n");
       const timer = setTimeout(() => this.#process.kill(), 60_000);

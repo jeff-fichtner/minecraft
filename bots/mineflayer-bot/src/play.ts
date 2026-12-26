@@ -1,17 +1,23 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
-import { Body, DeadEnd, MEATS, REACH, Setback, type Note } from "./body.ts";
-import { LOGS, nextTask, ORES, PLANKS, planksIn, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task } from "./needs.ts";
+import { Body, DeadEnd, MEATS, Over, REACH, Setback, type Note } from "./body.ts";
+import { canSaw, LOGS, nextTask, ORES, PLANKS, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task } from "./needs.ts";
 import { eyes, seenBlocks, sees, seesEntity } from "./sight.ts";
-import type { Bot } from "mineflayer";
+import type { Bot, Furnace } from "mineflayer";
+import type { Block } from "prismarine-block";
 
 const IRON = ["iron_ore", "deepslate_iron_ore"];
 /** The height with the most iron below the mountains. */
 const IRON_HEIGHT = 16;
 const HEADINGS = [new Vec3(1, 0, 0), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(0, 0, -1)];
 const PREY = ["cow", "pig", "sheep"];
-const SMELT_SECONDS = 11;
-const SAME_FAILURES = 3;
+/** A furnace takes 10 seconds for each ore. */
+const SMELT_SECONDS = 10;
+const SMELT_SPARE_SECONDS = 15;
+/** After so many failures without getting away from a place the player moves aside, and climbs every second time. */
+const STUCK_FAILURES = 3;
+const STUCK_DISTANCE = 2;
+const CLIMB = 8;
 const AFTER_CLICKS = 400;
 
 /** Plays from an empty inventory to an iron pickaxe. */
@@ -26,39 +32,53 @@ export class Player {
   #deadEnds = 0;
   #failures = 0;
 
-  constructor(bot: Bot, note: Note) {
+  readonly #isOver: () => boolean;
+
+  /** Once `isOver` says so, the player stops at the next thing it does. */
+  constructor(bot: Bot, note: Note, isOver: () => boolean) {
     this.bot = bot;
-    this.#body = new Body(bot, note);
+    this.#isOver = isOver;
+    this.#body = new Body(bot, note, isOver);
     this.#note = note;
   }
 
-  async play(isOver: () => boolean): Promise<boolean> {
+  /** Gives back whether there is an iron pickaxe, which `isConfirmed` has to say as well. */
+  async play(isConfirmed: () => Promise<boolean>): Promise<boolean> {
     let last: Task | undefined;
-    let failure = "";
+    let stuckAt = this.bot.entity.position.clone();
     let failures = 0;
-    while (!isOver()) {
+    while (!this.#isOver()) {
       const task = nextTask(this.#body.carried);
       if (task !== last) {
         this.#note("task", { task, carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
         last = task;
       }
       if (task === "done") {
-        return true;
+        if (await isConfirmed()) {
+          return true;
+        }
+        await wait(1000);
+        continue;
       }
       try {
         await this.#body.lookOut();
         await this.#do(task);
       } catch (error) {
+        if (error instanceof Over) {
+          return false;
+        }
         if (!(error instanceof Setback)) {
           throw error;
         }
         this.#note("setback", { task, why: error.message, at: String(this.bot.entity.position.floored()), health: this.bot.health, food: this.bot.food });
         await wait(250);
-        failures = error.message === failure ? failures + 1 : 1;
-        failure = error.message;
-        if (failures === SAME_FAILURES) {
+        if (this.bot.entity.position.distanceTo(stuckAt) > STUCK_DISTANCE) {
+          stuckAt = this.bot.entity.position.clone();
           failures = 0;
-          await this.#moveAside();
+        }
+        failures += 1;
+        if (failures % STUCK_FAILURES === 0) {
+          await this.#moveAside(failures % (2 * STUCK_FAILURES) === 0);
         }
       }
     }
@@ -87,13 +107,13 @@ export class Player {
     }
   }
 
-  /** What fails here again and again may work one block further. */
-  async #moveAside(): Promise<void> {
+  /** What fails here again and again may work one block further, or one block up. */
+  async #moveAside(isUp: boolean): Promise<void> {
     this.#turn();
     const { x, z } = HEADINGS[this.#heading]!;
     try {
-      await this.#body.tunnel(x, z, 0);
-      this.#note("moved aside");
+      await (isUp ? this.#body.climb(x, z) : this.#body.tunnel(x, z, 0));
+      this.#note("moved aside", { isUp });
     } catch (error) {
       if (!(error instanceof Setback)) {
         throw error;
@@ -125,8 +145,19 @@ export class Player {
     }
   }
 
-  /** Takes some meat along when there are animals in sight, to heal with later. */
+  /** Takes some meat along when there are animals in sight, to heal with later. The plan goes on without it. */
   async #hunt(): Promise<void> {
+    try {
+      await this.#huntSome();
+    } catch (error) {
+      if (!(error instanceof Setback)) {
+        throw error;
+      }
+      this.#note("leaves the hunt", { why: error.message });
+    }
+  }
+
+  async #huntSome(): Promise<void> {
     const body = this.#body;
     const { bot } = this;
     const meat = () => MEATS.reduce((sum, name) => sum + body.carried(name), 0);
@@ -161,7 +192,7 @@ export class Player {
     }
   }
 
-  /** Walks on to where there is something new to see. */
+  /** Walks on to where there is something new to see. Where no way leads on, it climbs. */
   async #explore(): Promise<void> {
     const { x, z } = this.bot.entity.position;
     const ahead = HEADINGS[this.#heading]!.scaled(48);
@@ -169,8 +200,15 @@ export class Player {
     try {
       await this.#body.walkToColumn(x + ahead.x, z + ahead.z, 8, 30);
     } catch (error) {
-      if (Math.hypot(this.bot.entity.position.x - x, this.bot.entity.position.z - z) < 20) {
+      const gone = Math.hypot(this.bot.entity.position.x - x, this.bot.entity.position.z - z);
+      if (gone < 20) {
         this.#turn();
+      }
+      if (gone < STUCK_DISTANCE && error instanceof Setback) {
+        const { x: dx, z: dz } = HEADINGS[this.#heading]!;
+        for (let left = CLIMB; left > 0; left -= 1) {
+          await this.#body.climb(dx, dz);
+        }
       }
       throw error;
     }
@@ -191,10 +229,14 @@ export class Player {
     }
   }
 
+  /** Saws until there are so many planks of one kind, if the wood is enough for that. */
   async #planks(count: number): Promise<void> {
-    const body = this.#body;
-    while (PLANKS.reduce((sum, name) => sum + body.carried(name), 0) < count && planksIn(body.carried) >= count) {
-      const log = LOGS.find((name) => body.carried(name) > 0)!;
+    const { carried } = this.#body;
+    while (!PLANKS.some((name) => carried(name) >= count)) {
+      const log = LOGS.find((name, kind) => carried(name) > 0 && carried(PLANKS[kind]!) + 4 * carried(name) >= count);
+      if (log === undefined) {
+        return;
+      }
       await this.#craft(log.replace("_log", "_planks"), null);
     }
   }
@@ -205,7 +247,7 @@ export class Player {
       await this.#planks(4);
       await this.#craft("crafting_table", null);
     }
-    for (let left = 4; body.carried("stick") < 2 * names.length && planksIn(body.carried) >= 2 && left > 0; left -= 1) {
+    for (let left = 4; body.carried("stick") < 2 * names.length && canSaw(body.carried, 2) && left > 0; left -= 1) {
       await this.#planks(2);
       await this.#craft("stick", null);
     }
@@ -227,6 +269,10 @@ export class Player {
 
   async #onward(dy: -1 | 0): Promise<void> {
     const body = this.#body;
+    await body.lookOut();
+    if (body.isWet()) {
+      return this.#explore();
+    }
     if (this.bot.health <= 14) {
       await body.eat();
     }
@@ -269,7 +315,7 @@ export class Player {
         await this.#getTo(ore);
         await body.dig(ore);
         await wait(400);
-        await body.pickUp(["raw_iron"], 6, true);
+        await body.pickUp(["raw_iron"], 6, ore);
       } catch (error) {
         if ((error as Error).message !== "died") {
           this.#givenUp.add(String(ore));
@@ -310,23 +356,39 @@ export class Player {
     if (fuelName === undefined) {
       throw new Setback("nothing to burn");
     }
+    const id = (name: string) => bot.registry.itemsByName[name]!.id;
     await body.withPlaced("furnace", async (block) => {
-      const furnace = await bot.openFurnace(block);
-      try {
-        const id = (name: string) => bot.registry.itemsByName[name]!.id;
-        await furnace.putFuel(id(fuelName), null, fuelName === "coal" ? 1 : Math.min(body.carried(fuelName), Math.ceil(count / 1.5)));
+      const planks = Math.min(body.carried(fuelName), Math.ceil(count / 1.5));
+      await this.#atFurnace(block, async (furnace) => {
+        await furnace.putFuel(id(fuelName), null, fuelName === "coal" ? 1 : planks);
         await furnace.putInput(id("raw_iron"), null, count);
-        for (let left = count * SMELT_SECONDS; left > 0 && (furnace.outputItem()?.count ?? 0) < count; left -= 1) {
+      });
+      for (let left = count * SMELT_SECONDS; left > 0; left -= 1) {
+        await wait(1000);
+        await body.lookOut();
+      }
+      await this.#atFurnace(block, async (furnace) => {
+        for (let left = SMELT_SPARE_SECONDS; left > 0 && (furnace.outputItem()?.count ?? 0) < count; left -= 1) {
           await wait(1000);
         }
         if (furnace.outputItem() !== null) {
           await furnace.takeOutput();
         }
-      } finally {
-        furnace.close();
-      }
+      });
     });
     this.#note("smelted", { ingots: body.carried("iron_ingot") });
   }
-}
 
+  async #atFurnace(block: Block, use: (furnace: Furnace) => Promise<void>): Promise<void> {
+    const body = this.#body;
+    if (!body.canReach(block.position)) {
+      await body.walkNear(block.position, 2, 10);
+    }
+    const furnace = await body.attempt("opening the furnace", this.bot.openFurnace(block));
+    try {
+      await body.attempt("using the furnace", use(furnace));
+    } finally {
+      furnace.close();
+    }
+  }
+}
