@@ -1,13 +1,13 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { freemem } from "node:os";
+import { constants, freemem, setPriority } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 
 const GB = 1024 ** 3;
-/** What has to stay free for everything else on this computer once a server runs. */
-const STAYS_FREE = GB;
+/** What stays free for everything else on this computer while a server runs. */
+export const STAYS_FREE = 4 * GB;
 const LONGEST_WAIT_MINUTES = 60;
 
 /** What a server that only programs on this computer join needs to be told, whatever world it runs. */
@@ -94,6 +94,8 @@ export class GameServer {
     writeFileSync(join(folder, "server.properties"), Object.entries(settings).map(([name, value]) => `${name}=${value}\n`).join(""));
     const java = join(javaHome, "bin", "java");
     const child = spawn(java, [...memory, `-DbundlerRepoDir=${dirname(folder)}`, "-jar", jar, "nogui"], { cwd: folder });
+    // Whoever is using this computer comes first.
+    setPriority(child.pid!, constants.priority.PRIORITY_BELOW_NORMAL);
     const server = new GameServer(child, port, copy);
     try {
       await server.#until(/Done \(/, 180);

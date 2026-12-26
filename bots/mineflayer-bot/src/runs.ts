@@ -3,13 +3,12 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { freemem } from "node:os";
 import { join } from "node:path";
 import type { Bot } from "mineflayer";
+import { STAYS_FREE } from "../../../server/game-server.mts";
 import { Player } from "./play.ts";
 import { setting } from "./settings.ts";
 import { joinWorld, NAME, startWorld } from "./world.ts";
 
 const LONGEST_MINUTES = 30;
-/** The player leaves, and loads the world again later, rather than take the last memory from this computer's other programs. */
-const LEAST_FREE = 600 * 1024 ** 2;
 const ADVANCEMENT = /has made the advancement \[([^\]]+)\]/g;
 const DEATH = new RegExp(`: (${NAME} (?!has |joined|left|lost|moved)[^\\n\\r]+)`, "g");
 
@@ -50,8 +49,9 @@ async function sit(folder: string, seed: string, played: number, note: (at: numb
     player.on("kicked", (why) => { ended = `kicked: ${JSON.stringify(why)}`; });
     player.on("error", (error) => { ended = error.message; });
     player.on("end", () => { isGone = true; });
+    // The player leaves, and loads the world again later, rather than take memory other programs on this computer need.
     watch = setInterval(() => {
-      if (freemem() < LEAST_FREE && !isShort) {
+      if (freemem() < STAYS_FREE && !isShort) {
         isShort = true;
         player.quit();
       }

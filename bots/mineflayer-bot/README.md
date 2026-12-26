@@ -19,7 +19,9 @@ after reading https://aka.ms/MinecraftEULA.
 minutes. Without seeds they are random. A folder with the run's name keeps each world, what the player did
 (`world-1.jsonl`), what the server said (`world-1-server.log`) and `results.json`.
 
-A server starts only when 1 GB of memory stays free beside it, and waits up to an hour for that.
+A server starts only when 4 GB of memory stays free beside it, and waits up to an hour for that. When less stays free while it
+plays, the player leaves the world, and loads it again as it left it once there is room; `results.json` counts these loads.
+Servers run at below-normal priority.
 
 ## What it does
 
