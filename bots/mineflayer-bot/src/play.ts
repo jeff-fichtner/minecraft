@@ -288,12 +288,25 @@ export class Player {
     return true;
   }
 
+  /** Goes back up to where it came into the world, by the way it knows, or by a new staircase when it knows none. */
+  async #goHome(): Promise<void> {
+    const body = this.#body;
+    const home = this.#known.home!;
+    const start = body.ways().nearest(body.feet());
+    if (start !== undefined && body.ways().between(start, home) !== undefined) {
+      return body.goTo(home);
+    }
+    while (body.feet().y < home.y - TOO_DEEP) {
+      await this.#onward(home.y);
+    }
+  }
+
   /** Goes up to where it came into the world and looks for animals there. */
   async #findFood(): Promise<void> {
     const body = this.#body;
     const home = this.#known.home!;
     if (body.feet().y < home.y - TOO_DEEP) {
-      return body.goTo(home);
+      return this.#goHome();
     }
     const before = this.#meat();
     await this.#huntSome();
@@ -338,9 +351,9 @@ export class Player {
     await this.#hunt();
     const target = seenBlocks(this.bot, LOGS, 80, 12).find((at) => !this.#givenUp.has(String(at)));
     const home = this.#known.home!;
-    if (target === undefined && body.feet().y < home.y - TOO_DEEP && body.ways().nearest(body.feet()) !== undefined) {
+    if (target === undefined && body.feet().y < home.y - TOO_DEEP) {
       this.#note("goes home for wood");
-      return body.goTo(home);
+      return this.#goHome();
     }
     if (target === undefined) {
       return this.#explore();
@@ -704,7 +717,11 @@ export class Player {
     const place = this.#known.water.toSorted((one, other) => one.from.distanceTo(here) - other.from.distanceTo(here))[0];
     if (place !== undefined) {
       this.#note("goes back to water", { at: String(place.at), from: String(place.from) });
-      this.#known.water = this.#known.water.filter((other) => other !== place);
+      const attempt = `water ${place.at}`;
+      if (this.#givenUp.has(attempt)) {
+        this.#known.water = this.#known.water.filter((other) => other !== place);
+      }
+      this.#givenUp.add(attempt);
       await body.goTo(place.from);
       for (let left = 4; left > 0 && body.carried("water_bucket") === 0; left -= 1) {
         await body.tunnelTowards(place.at, Math.sign(place.at.y - body.feet().y) as -1 | 0 | 1);
@@ -720,7 +737,7 @@ export class Player {
       return this.#onward(DIAMOND_HEIGHT);
     }
     this.#note("goes up for water");
-    return body.goTo(home);
+    return this.#goHome();
   }
 
   async #atFurnace(block: Block, use: (furnace: Furnace) => Promise<void>): Promise<void> {

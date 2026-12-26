@@ -1,7 +1,7 @@
 import { Vec3 } from "vec3";
 
 /** Further apart than this, two places the player was in one after the other don't make a way: it fell far, or came to life again. */
-const ONE_STEP = 2.5;
+const ONE_STEP = 3.5;
 
 /** The ways the player has gone, by which it finds back to a place as a player who remembers them does. */
 export class Ways {
