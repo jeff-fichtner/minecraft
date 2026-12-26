@@ -62,6 +62,10 @@ interface Load {
   count: number;
 }
 
+const coalFor = ({ count }: Load) => Math.ceil(count / 8);
+const planksFor = ({ count }: Load) => Math.ceil(count / 1.5);
+const sum = (loads: Load[], of: (load: Load) => number) => loads.reduce((all, load) => all + of(load), 0);
+
 /** Plays from an empty inventory to the Nether and back. */
 export class Player {
   readonly bot: Bot;
@@ -668,6 +672,9 @@ export class Player {
     if (meat !== undefined && carried("furnace") > count) {
       loads.push({ name: meat, count: carried(meat) });
     }
+    if (carried("coal") < sum(loads, coalFor)) {
+      await this.#planks(canSaw(carried, sum(loads, planksFor)) ? sum(loads, planksFor) : 2);
+    }
     await this.#smeltLoads(loads);
     this.#note("smelted", { ingots: carried("iron_ingot") });
   }
@@ -677,7 +684,13 @@ export class Player {
     if (load === undefined) {
       return this.#emptyFurnaces(burning);
     }
-    const fuel = await this.#fuelFor(load.count);
+    const fuel = await this.#fuelFor(load);
+    if (fuel === undefined) {
+      if (burning.length === 0) {
+        throw new Setback("nothing to burn");
+      }
+      return this.#emptyFurnaces(burning);
+    }
     const id = (name: string) => this.bot.registry.itemsByName[name]!.id;
     await this.#body.withPlaced("furnace", async (block) => {
       await this.#atFurnace(block, async (furnace) => {
@@ -705,23 +718,20 @@ export class Player {
     }
   }
 
-  /** Coal for so many things in a furnace, or else planks, as far as they go. */
-  async #fuelFor(count: number): Promise<{ name: string; count: number }> {
+  /** Coal for a load, or else planks, as far as they go. */
+  async #fuelFor(load: Load): Promise<Load | undefined> {
     const { carried } = this.#body;
-    const coal = Math.ceil(count / 8);
+    const coal = coalFor(load);
     if (carried("coal") >= coal) {
       return { name: "coal", count: coal };
     }
-    const wanted = Math.ceil(count / 1.5);
+    const wanted = planksFor(load);
     await this.#planks(canSaw(carried, wanted) ? wanted : 2);
     const name = PLANKS.toSorted((one, other) => carried(other) - carried(one))[0]!;
     if (carried(name) < 2 && carried("coal") > 0) {
       return { name: "coal", count: carried("coal") };
     }
-    if (carried(name) < 2) {
-      throw new Setback("nothing to burn");
-    }
-    return { name, count: Math.min(wanted, carried(name)) };
+    return carried(name) < 2 ? undefined : { name, count: Math.min(wanted, carried(name)) };
   }
 
   /** Digs gravel, the same again and again, until there is a flint in it. */
@@ -791,6 +801,8 @@ export class Player {
       await body.attempt("using the furnace", use(furnace));
     } finally {
       furnace.close();
+      // As with crafting: before the next clicks the server has to have answered these.
+      await wait(AFTER_CLICKS);
     }
   }
 }
