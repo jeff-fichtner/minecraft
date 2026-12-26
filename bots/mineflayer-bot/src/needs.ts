@@ -21,6 +21,12 @@ export const planksIn = (carried: Carried) => total(carried, PLANKS) + 4 * total
 export const stoneIn = (carried: Carried) => Math.max(...STONES.map(carried));
 export const sticksIn = (carried: Carried) => carried("stick") + 2 * planksIn(carried);
 
+/** The stone tools still missing for the way to iron. */
+export function stoneTools(carried: Carried): string[] {
+  const pickaxes = Array.from({ length: Math.max(0, 2 - carried("stone_pickaxe")) }, () => "stone_pickaxe");
+  return [...pickaxes, ...["stone_sword", "furnace"].filter((name) => carried(name) === 0)];
+}
+
 /** What to do next, from what the player carries alone, so that a death or a failed step needs no plan of its own. */
 export function nextTask(carried: Carried): Task {
   if (carried("iron_pickaxe") > 0) {
@@ -38,11 +44,11 @@ export function nextTask(carried: Carried): Task {
   if (hasStonePickaxe) {
     return "iron ore";
   }
-  if (carried("wooden_pickaxe") > 0) {
-    if (stoneIn(carried) < STONE_FOR_THE_TOOLS) {
-      return "stone";
-    }
+  if (stoneIn(carried) >= STONE_FOR_THE_TOOLS) {
     return canMakeATool ? "stone tools" : "wood";
+  }
+  if (carried("wooden_pickaxe") > 0) {
+    return "stone";
   }
   return planksIn(carried) + (hasTable ? 4 : 0) >= PLANKS_FOR_THE_TRIP ? "wooden pickaxe" : "wood";
 }

@@ -1,7 +1,7 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
 import { Body, Flooded, REACH, Setback, type Note } from "./body.ts";
-import { LOGS, nextTask, ORES, PLANKS, planksIn, STONE_FOR_THE_TOOLS, stoneIn, type Task } from "./needs.ts";
+import { LOGS, nextTask, ORES, PLANKS, planksIn, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task } from "./needs.ts";
 import { eyes, seenBlocks, sees } from "./sight.ts";
 import type { Bot } from "mineflayer";
 
@@ -74,7 +74,7 @@ export class Player {
       case "stone":
         return this.#goDown(() => stoneIn(carried) >= STONE_FOR_THE_TOOLS);
       case "stone tools":
-        return this.#makeTools(["stone_pickaxe", "stone_pickaxe", "stone_sword", "furnace"]);
+        return this.#makeTools(stoneTools(carried));
       case "iron ore":
         return this.#mineIron();
       case "smelt":

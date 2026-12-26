@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { nextTask } from "../src/needs.ts";
+import { nextTask, stoneTools } from "../src/needs.ts";
 
 const carrying = (items: Record<string, number>) => nextTask((name) => items[name] ?? 0);
 
@@ -19,6 +19,16 @@ test("a wooden pickaxe leads to stone, and stone to stone tools", () => {
   assert.equal(carrying({ wooden_pickaxe: 1, oak_planks: 20 }), "stone");
   assert.equal(carrying({ wooden_pickaxe: 1, oak_planks: 20, cobblestone: 24 }), "stone tools");
   assert.equal(carrying({ wooden_pickaxe: 1, cobblestone: 24 }), "wood", "no wood is left for the handles");
+});
+
+test("when every pickaxe is worn out, a new one comes from the stone and wood at hand", () => {
+  assert.equal(carrying({ cobblestone: 64, crafting_table: 1, stick: 2 }), "stone tools");
+  assert.equal(carrying({ cobblestone: 64, crafting_table: 1 }), "wood");
+});
+
+test("only the stone tools that are missing are made", () => {
+  assert.deepEqual(stoneTools(() => 0), ["stone_pickaxe", "stone_pickaxe", "stone_sword", "furnace"]);
+  assert.deepEqual(stoneTools((name) => name === "stone_pickaxe" ? 0 : 1), ["stone_pickaxe", "stone_pickaxe"]);
 });
 
 test("a stone pickaxe leads to iron, a furnace and an iron pickaxe", () => {
