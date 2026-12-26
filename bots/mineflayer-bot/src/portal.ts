@@ -281,7 +281,10 @@ export class Portal {
   /** Builds the frame in the rock beside a tunnel and lights it. Where that fails again and again it takes the frame along. */
   async build(): Promise<void> {
     try {
-      this.#known.frame ??= await this.#chooseFrame();
+      if (this.#known.frame === undefined) {
+        this.#known.frame = await this.#chooseFrame();
+        this.#failures = 0;
+      }
       await this.#buildFrame(this.#known.frame);
       await this.#light(this.#known.frame.inside, this.#known.frame.stand);
       this.#known.isLit = true;

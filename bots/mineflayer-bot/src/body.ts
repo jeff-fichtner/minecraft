@@ -904,7 +904,7 @@ export class Body {
       await use(this.block(at));
       await this.#takeAlong(at, name);
     } catch (error) {
-      if (error instanceof Setback && !this.#isDead && this.block(at).name === name) {
+      if (error instanceof Setback && !this.hasDied && this.block(at).name === name) {
         await this.#takeAlong(at, name);
       }
       throw error;
