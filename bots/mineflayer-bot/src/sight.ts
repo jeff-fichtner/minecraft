@@ -75,6 +75,9 @@ export function seesEntity(bot: Bot, entity: Entity): boolean {
   return firstBetween(bot, eyes(bot), entity.position.offset(0, entity.height * 0.8, 0), OPAQUE) === null;
 }
 
+/** Whether no block is between the player's eyes and a point. Water and lava aren't in the way of a bucket. */
+export const isClearTo = (bot: Bot, point: Vec3) => firstBetween(bot, eyes(bot), point, []) === null;
+
 /** Whether the player's crosshair gets to this side of a block. It goes through water and lava. */
 export function aimsAt(bot: Bot, at: Vec3, side: Vec3): boolean {
   const from = eyes(bot);

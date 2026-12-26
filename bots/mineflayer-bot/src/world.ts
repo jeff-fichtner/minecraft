@@ -1,10 +1,11 @@
 import { createBot, type Bot } from "mineflayer";
+import type { Registry } from "prismarine-registry";
 import { GameServer } from "../../../server/game-server.mts";
 import { setting } from "./settings.ts";
 
 export const NAME = "Claude";
 /** Together with what Java needs beside its heap and with this program, this stays under TAKES. */
-const MEMORY = ["-Xmx500M", "-XX:MaxMetaspaceSize=160M", "-XX:ReservedCodeCacheSize=80M", "-XX:+UseSerialGC"];
+const MEMORY = ["-Xmx600M", "-XX:MaxMetaspaceSize=160M", "-XX:ReservedCodeCacheSize=80M", "-XX:+UseSerialGC"];
 const LONGEST_JOIN = 120;
 const TAKES = 1000 * 1024 ** 2;
 
@@ -13,6 +14,19 @@ export function startWorld(folder: string, properties: Record<string, string>, g
     folder, goesOn, jar: setting("MINECRAFT_PLAY_SERVER_JAR"), javaHome: setting("JAVA_HOME"), memory: MEMORY, takes: TAKES,
     properties: { "gamemode": "survival", "difficulty": "normal", "view-distance": "7", "simulation-distance": "5", ...properties },
   });
+}
+
+/**
+ * The library's data files ores and obsidian under the tools that are too weak for them, and then digs them as slowly as by
+ * hand. In the game a pickaxe that gets something out of a block digs it at its full speed.
+ */
+export function correctOres(registry: Registry): void {
+  const pickaxes = new Set(registry.itemsArray.filter(({ name }) => name.endsWith("_pickaxe")).map(({ id }) => String(id)));
+  for (const block of registry.blocksArray) {
+    if (block.material?.startsWith("incorrect_for_") === true && Object.keys(block.harvestTools ?? {}).every((tool) => pickaxes.has(tool))) {
+      block.material = "mineable/pickaxe";
+    }
+  }
 }
 
 export async function joinWorld(port: number): Promise<Bot> {
@@ -27,6 +41,7 @@ export async function joinWorld(port: number): Promise<Bot> {
   problem.catch(() => {});
   try {
     await Promise.race([new Promise<void>((done) => bot.once("spawn", done)), problem]);
+    correctOres(bot.registry);
     await Promise.race([bot.waitForChunksToLoad(), problem]);
   } catch (error) {
     bot.quit();

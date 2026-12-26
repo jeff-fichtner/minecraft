@@ -1,15 +1,39 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
-import { Body, DeadEnd, MEATS, Over, REACH, Setback, type Note } from "./body.ts";
-import { canSaw, LOGS, nextTask, ORES, PLANKS, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task } from "./needs.ts";
-import { eyes, seenBlocks, sees, seesEntity } from "./sight.ts";
+import { Body, DeadEnd, HEADINGS, MEATS, Over, REACH, Setback, type Note } from "./body.ts";
+import type { Memory } from "./memory.ts";
+import {
+  canSaw, DIAMONDS, gearToMake, ironWanted, LOGS, missingGear, nextTask, OBSIDIAN, ORES, PLANKS, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task,
+} from "./needs.ts";
+import { Portal } from "./portal.ts";
+import { eyes, isClearTo, seenBlocks, sees, seesEntity } from "./sight.ts";
 import type { Bot, Furnace } from "mineflayer";
 import type { Block } from "prismarine-block";
 
 const IRON = ["iron_ore", "deepslate_iron_ore"];
+const DIAMOND = ["diamond_ore", "deepslate_diamond_ore"];
+const COAL = ["coal_ore", "deepslate_coal_ore"];
+/** Enough to smelt all the iron and some meat. */
+const COAL_ENOUGH = 10;
 /** The height with the most iron below the mountains. */
 const IRON_HEIGHT = 16;
-const HEADINGS = [new Vec3(1, 0, 0), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(0, 0, -1)];
+/** Near the bottom of the world are the most diamonds, and the lakes of lava too. */
+const DIAMOND_HEIGHT = -58;
+/** Just above the lakes of lava, which light up the caves over them. */
+const LAVA_HEIGHT = -53;
+/** So many steps the player goes on before it looks for lava in the distance again. */
+const LOOKS_EVERY = 4;
+/** So far below the height it looks at the player climbs back up to it. */
+const TOO_DEEP = 8;
+/** So many steps without water in the rock, and the player goes up to look for it in the open. */
+const DRY_STEPS = 40;
+const WATER_SIGHT = 48;
+const MOST_FURNACES = 3;
+const ORES_IN_A_FURNACE = 5;
+/** How often it sets out for the things it lost in a death. */
+const TRIES_FOR_LOST = 3;
+/** What makes going back for them worth it. */
+const WORTH_FETCHING = ["stone_pickaxe", "iron_pickaxe", "diamond_pickaxe", "raw_iron", "iron_ingot", "diamond", "iron_chestplate", "bucket"];
 const PREY = ["cow", "pig", "sheep"];
 /** A furnace takes 10 seconds for each ore. */
 const SMELT_SECONDS = 10;
@@ -20,10 +44,12 @@ const STUCK_DISTANCE = 2;
 const CLIMB = 8;
 const AFTER_CLICKS = 400;
 
-/** Plays from an empty inventory to an iron pickaxe. */
+/** Plays from an empty inventory to the Nether and back. */
 export class Player {
   readonly bot: Bot;
   readonly #body: Body;
+  readonly #portal: Portal;
+  readonly #known: Memory;
   readonly #note: Note;
   #heading = 0;
   readonly #givenUp = new Set<string>();
@@ -31,28 +57,38 @@ export class Player {
   #detour = 0;
   #deadEnds = 0;
   #failures = 0;
+  #drySteps = 0;
+  #steps = 0;
 
   #task: Task | undefined;
+  /** Whether the player carried something worth going back for when it was last asked what is next. */
+  #hasValuables = false;
   /** Where the player failed last, and how often since it came there. */
   #stuckAt = new Vec3(0, 0, 0);
   #stuck = 0;
-  /** Whether it made the iron pickaxe before the game was over. */
-  #isMadeInTime = false;
   readonly #isOver: () => boolean;
 
   /** Once `isOver` says so, the player stops at the next thing it does. */
-  constructor(bot: Bot, note: Note, isOver: () => boolean) {
+  constructor(bot: Bot, known: Memory, note: Note, isOver: () => boolean) {
     this.bot = bot;
     this.#isOver = isOver;
-    this.#body = new Body(bot, note, isOver);
+    this.#known = known;
+    this.#body = new Body(bot, known.ways, note, isOver);
+    this.#portal = new Portal(bot, this.#body, known, note);
     this.#note = note;
   }
 
-  /** Gives back whether there is an iron pickaxe made in time, which `isConfirmed` has to say as well. */
+  /** Gives back whether the player is back from the Nether in time, which `isConfirmed` has to say as well. */
   async play(isConfirmed: () => Promise<boolean>): Promise<boolean> {
+    const { carried } = this.#body;
+    this.#known.home ??= this.#body.feet();
     try {
       while (!this.#isOver()) {
-        const task = nextTask(this.#body.carried);
+        this.#noteSteps();
+        this.#noticeDeath();
+        const isInNether = this.bot.game.dimension === "the_nether";
+        const task = nextTask({ carried, isInNether, hasPortal: this.#portal.isBuilt, obsidianPlaced: this.#portal.placed });
+        this.#hasValuables = WORTH_FETCHING.some((name) => carried(name) > 0);
         if (task !== this.#task) {
           this.#note("task", { task, carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
           this.#task = task;
@@ -70,19 +106,85 @@ export class Player {
         throw error;
       }
     }
-    return this.#isMadeInTime && await isConfirmed();
+    return false;
+  }
+
+  /** Writes down when the player got to each step for the first time. */
+  #noteSteps(): void {
+    const { carried } = this.#body;
+    const { reached } = this.#known;
+    const isInNether = this.bot.game.dimension === "the_nether";
+    const steps: Record<string, boolean> = {
+      "iron pickaxe": carried("iron_pickaxe") > 0,
+      "iron gear": missingGear(carried).every(({ name }) => name === "flint_and_steel"),
+      "diamonds": carried("diamond") >= DIAMONDS,
+      "diamond pickaxe": carried("diamond_pickaxe") > 0,
+      "obsidian": carried("obsidian") >= OBSIDIAN,
+      "portal": this.#portal.isBuilt,
+      "Nether": isInNether,
+      "back": reached.has("Nether") && !isInNether && carried("netherrack") > 0,
+    };
+    for (const [step, isReached] of Object.entries(steps)) {
+      if (isReached && !reached.has(step)) {
+        reached.add(step);
+        this.#note("reached", { step });
+      }
+    }
+  }
+
+  /** After a death, what the player carried lies where it died, unless it burnt. */
+  #noticeDeath(): void {
+    const death = this.#body.takeDeath();
+    if (death === undefined) {
+      return;
+    }
+    const isWorthIt = this.#hasValuables && !death.isBurnt;
+    this.#note("died", { at: String(death.at), dimension: death.dimension, isWorthIt });
+    if (isWorthIt) {
+      this.#known.lost = { at: death.at, dimension: death.dimension, tries: 0 };
+    } else if (this.#hasValuables) {
+      this.#known.lost = undefined;
+    }
+  }
+
+  /** Goes back to where it died and picks up what lies there. */
+  async #fetchLost(): Promise<void> {
+    const body = this.#body;
+    const lost = this.#known.lost!;
+    lost.tries += 1;
+    if (lost.tries > TRIES_FOR_LOST || (lost.dimension !== this.bot.game.dimension && !this.#portal.isBuilt)) {
+      this.#note("gives its things up");
+      this.#known.lost = undefined;
+      return;
+    }
+    this.#note("goes for its things", { at: String(lost.at) });
+    if (lost.dimension !== this.bot.game.dimension) {
+      return lost.dimension === "the_nether" ? this.#portal.enter() : this.#portal.leave();
+    }
+    await body.goTo(body.ways().nearest(lost.at) ?? lost.at);
+    await wait(500);
+    for (let left = 4; left > 0; left -= 1) {
+      await body.pickUp(undefined, 10);
+    }
+    this.#known.lost = undefined;
+    this.#note("has its things back", { carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
   }
 
   async #try(task: Exclude<Task, "done">): Promise<void> {
     try {
       await this.#body.lookOut();
-      await this.#do(task);
+      await this.#body.wear();
+      await this.#body.eatIfNeeded();
+      await (this.#known.lost === undefined ? this.#do(task) : this.#fetchLost());
     } catch (error) {
       if (!(error instanceof Setback)) {
         throw error;
       }
       const at = this.bot.entity.position.clone();
       this.#note("setback", { task, why: error.message, at: String(at.floored()), health: this.bot.health, food: this.bot.food });
+      if (error instanceof DeadEnd && error.fluid !== undefined) {
+        this.#rememberFluid(error.fluid);
+      }
       await wait(250);
       if (at.distanceTo(this.#stuckAt) > STUCK_DISTANCE) {
         this.#stuckAt = at;
@@ -105,15 +207,49 @@ export class Player {
         await this.#hunt();
         return this.#makeTools(["wooden_pickaxe"]);
       case "stone":
-        return this.#goDown(() => stoneIn(carried) >= STONE_FOR_THE_TOOLS);
+        return this.#search(IRON_HEIGHT, () => stoneIn(carried) >= STONE_FOR_THE_TOOLS);
       case "stone tools":
         return this.#makeTools(stoneTools(carried));
       case "iron ore":
-        return this.#mineIron();
+        // Until something is due that can be made or smelted of it.
+        return this.#search(IRON_HEIGHT, () => this.#nextWithout("iron ore"));
       case "smelt":
         return this.#smelt();
       case "iron pickaxe":
         return this.#makeTools(["iron_pickaxe"]);
+      case "iron gear":
+        return this.#makeTools(gearToMake(carried));
+      case "diamonds":
+        return this.#search(DIAMOND_HEIGHT, () => carried("diamond") >= DIAMONDS || !body.canHarvest("diamond_ore"));
+      case "diamond pickaxe":
+        return this.#makeTools(["diamond_pickaxe"]);
+      case "flint":
+        return this.#getFlint();
+      case "water":
+        return this.#fetchWater();
+      case "obsidian":
+        return this.#portal.knowsLava ? this.#portal.makeObsidian() : this.#onward(LAVA_HEIGHT);
+      case "portal":
+        return this.#portal.build();
+      case "into the Nether":
+        return this.#portal.enter();
+      case "look around the Nether":
+        return this.#portal.lookAround();
+      case "out of the Nether":
+        return this.#portal.leave();
+    }
+  }
+
+  /** Whether something else is due by now. */
+  #nextWithout(task: Task): boolean {
+    return nextTask({ carried: this.#body.carried, isInNether: false, hasPortal: false, obsidianPlaced: 0 }) !== task;
+  }
+
+  #rememberFluid({ name, at }: { name: string; at: Vec3 }): void {
+    if (name === "lava") {
+      this.#portal.remember(at);
+    } else if (name === "water" && this.#body.isSource(at, "water")) {
+      this.#known.water.push({ at, from: this.#body.feet() });
     }
   }
 
@@ -138,6 +274,11 @@ export class Player {
   async #gatherWood(): Promise<void> {
     const body = this.#body;
     const target = seenBlocks(this.bot, LOGS, 80, 12).find((at) => !this.#givenUp.has(String(at)));
+    const home = this.#known.home!;
+    if (target === undefined && body.feet().y < home.y - TOO_DEEP && body.ways().nearest(body.feet()) !== undefined) {
+      this.#note("goes home for wood");
+      return body.goTo(home);
+    }
     if (target === undefined) {
       return this.#explore();
     }
@@ -171,7 +312,7 @@ export class Player {
     const body = this.#body;
     const { bot } = this;
     const meat = () => MEATS.reduce((sum, name) => sum + body.carried(name), 0);
-    for (let left = 3; left > 0 && meat() < 4; left -= 1) {
+    for (let left = 5; left > 0 && meat() < 8; left -= 1) {
       const prey = bot.nearestEntity((entity) => PREY.includes(entity.name ?? "") && entity.position.distanceTo(bot.entity.position) < 24 && seesEntity(bot, entity));
       if (prey === null) {
         return;
@@ -211,6 +352,7 @@ export class Player {
     const { x, z } = this.bot.entity.position;
     const ahead = HEADINGS[this.#heading]!.scaled(48);
     this.#note("explores", { x: Math.round(x), z: Math.round(z) });
+    this.#portal.lookForLava();
     try {
       await this.#body.walkToColumn(x + ahead.x, z + ahead.z, 8, 30);
     } catch (error) {
@@ -261,36 +403,90 @@ export class Player {
       await this.#planks(4);
       await this.#craft("crafting_table", null);
     }
-    for (let left = 4; body.carried("stick") < 2 * names.length && canSaw(body.carried, 2) && left > 0; left -= 1) {
+    const sticks = names.reduce((sum, name) => sum + (name.endsWith("_pickaxe") ? 2 : name.endsWith("_sword") ? 1 : 0), 0);
+    for (let left = 4; body.carried("stick") < sticks && canSaw(body.carried, 2) && left > 0; left -= 1) {
       await this.#planks(2);
       await this.#craft("stick", null);
     }
-    await this.#planks(3);
+    if (names.includes("wooden_pickaxe")) {
+      await this.#planks(3);
+    }
+    if (names.includes("shield")) {
+      await this.#planks(6);
+    }
     await body.withPlaced("crafting_table", async (table) => {
       for (const name of names) {
         await this.#craft(name, table);
-        this.#isMadeInTime ||= name === "iron_pickaxe" && !this.#isOver();
         this.#note("made", { item: name });
       }
     });
+    await body.wear();
   }
 
-  async #goDown(isEnough: () => boolean): Promise<void> {
+  /** The kinds of ore the player takes when it sees them, and what falls from each. */
+  #wantedOres(): { blocks: string[]; drops: string[]; distance: number }[] {
+    const { carried, canHarvest } = { carried: this.#body.carried, canHarvest: (name: string) => this.#body.canHarvest(name) };
+    const needsFlint = carried("flint") + carried("flint_and_steel") + carried("gravel") === 0;
+    return [
+      ...(canHarvest("diamond_ore") ? [{ blocks: DIAMOND, drops: ["diamond"], distance: 24 }] : []),
+      ...(canHarvest("iron_ore") && ironWanted(carried) > 0 ? [{ blocks: IRON, drops: ["raw_iron"], distance: 24 }] : []),
+      ...(canHarvest("coal_ore") && carried("coal") < COAL_ENOUGH ? [{ blocks: COAL, drops: ["coal"], distance: 6 }] : []),
+      ...(needsFlint ? [{ blocks: ["gravel"], drops: ["gravel", "flint"], distance: 6 }] : []),
+    ];
+  }
+
+  /** Takes the first ore in sight that it wants, and says whether there was one. */
+  async #takeOre(): Promise<boolean> {
+    const body = this.#body;
+    for (const { blocks, drops, distance } of this.#wantedOres()) {
+      const ore = seenBlocks(this.bot, blocks, distance, 5).find((at) => !this.#givenUp.has(String(at)));
+      if (ore === undefined) {
+        continue;
+      }
+      this.#note("sees ore", { ore: body.block(ore).name, at: String(ore), from: String(body.feet()) });
+      try {
+        await this.#getTo(ore);
+        try {
+          await body.open(ore);
+        } finally {
+          await wait(400);
+          await body.pickUp(drops, 6, ore);
+        }
+      } catch (error) {
+        if ((error as Error).message !== "died") {
+          this.#givenUp.add(String(ore));
+        }
+        throw error;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  /** Goes down to a height and on from there, and takes the ore it sees, until there is enough. */
+  async #search(height: number, isEnough: () => boolean): Promise<void> {
     while (!isEnough()) {
-      const height = this.#body.feet().y;
-      await this.#onward(height > IRON_HEIGHT ? -1 : 0);
+      if (!await this.#takeOre()) {
+        await this.#onward(height);
+      }
     }
   }
 
-  async #onward(dy: -1 | 0): Promise<void> {
+  /** One step of a staircase to a height, or of a tunnel there. */
+  async #onward(height: number): Promise<void> {
     const body = this.#body;
+    const { y } = body.feet();
+    const dy = y > height ? -1 : y < height - TOO_DEEP ? 1 : 0;
     await body.lookOut();
+    await body.tidy();
+    this.#steps += 1;
+    if (this.#steps % LOOKS_EVERY === 0) {
+      this.#portal.lookForLava();
+    }
     if (body.isWet()) {
       return this.#explore();
     }
-    if (this.bot.health <= 14) {
-      await body.eat();
-    }
+    await body.eatIfNeeded();
     if (this.bot.health <= 9 && this.bot.food >= 18) {
       await body.rest();
     }
@@ -317,29 +513,6 @@ export class Player {
     }
   }
 
-  async #mineIron(): Promise<void> {
-    const body = this.#body;
-    while (body.carried("raw_iron") + body.carried("iron_ingot") < ORES) {
-      const ore = seenBlocks(this.bot, IRON, 24, 5).find((at) => !this.#givenUp.has(String(at)));
-      if (ore === undefined) {
-        await this.#onward(body.feet().y > IRON_HEIGHT ? -1 : 0);
-        continue;
-      }
-      this.#note("sees iron", { at: String(ore), from: String(body.feet()) });
-      try {
-        await this.#getTo(ore);
-        await body.dig(ore);
-        await wait(400);
-        await body.pickUp(["raw_iron"], 6, ore);
-      } catch (error) {
-        if ((error as Error).message !== "died") {
-          this.#givenUp.add(String(ore));
-        }
-        throw error;
-      }
-    }
-  }
-
   /** Tunnels towards a block until the player can reach and see it. */
   async #getTo(target: Vec3): Promise<void> {
     const body = this.#body;
@@ -353,37 +526,49 @@ export class Player {
     throw new Setback(`didn't get to ${target}`);
   }
 
+  /** Smelts all the iron and cooks the meat, in several furnaces at a time when there is much of it. */
   async #smelt(): Promise<void> {
     const body = this.#body;
-    const { bot } = this;
-    if (body.carried("furnace") === 0) {
-      if (stoneIn(body.carried) < 8) {
-        return this.#goDown(() => stoneIn(body.carried) >= 8);
-      }
-      return this.#makeTools(["furnace"]);
+    const { carried } = body;
+    const ores = carried("raw_iron");
+    const meat = MEATS.find((name) => carried(name) > 0);
+    const forOres = Math.min(MOST_FURNACES, Math.ceil(ores / ORES_IN_A_FURNACE));
+    const missing = forOres + (meat === undefined ? 0 : 1) - carried("furnace");
+    if (missing > 0 && stoneIn(carried) >= 8) {
+      await this.#makeTools(Array.from({ length: Math.min(missing, Math.floor(stoneIn(carried) / 8)) }, () => "furnace"));
     }
-    const count = body.carried("raw_iron");
-    const fuel = body.carried("coal") > 0 ? "coal" : undefined;
-    if (fuel === undefined) {
-      await this.#planks(2);
+    if (carried("furnace") === 0) {
+      return this.#search(IRON_HEIGHT, () => stoneIn(carried) >= 8);
     }
-    const fuelName = fuel ?? PLANKS.find((name) => body.carried(name) >= 2);
-    if (fuelName === undefined) {
-      throw new Setback("nothing to burn");
+    const count = Math.min(forOres, carried("furnace"));
+    const loads = Array.from({ length: count }, (_, i) => ({ name: "raw_iron", count: Math.floor(ores / count) + (i < ores % count ? 1 : 0) }));
+    if (meat !== undefined && carried("furnace") > count) {
+      loads.push({ name: meat, count: carried(meat) });
     }
-    const id = (name: string) => bot.registry.itemsByName[name]!.id;
-    await body.withPlaced("furnace", async (block) => {
-      const planks = Math.min(body.carried(fuelName), Math.ceil(count / 1.5));
-      await this.#atFurnace(block, async (furnace) => {
-        await furnace.putFuel(id(fuelName), null, fuelName === "coal" ? 1 : planks);
-        await furnace.putInput(id("raw_iron"), null, count);
-      });
-      for (let left = count * SMELT_SECONDS; left > 0; left -= 1) {
+    await this.#smeltLoads(loads, Math.max(...loads.map((load) => load.count)));
+    this.#note("smelted", { ingots: carried("iron_ingot") });
+  }
+
+  /** Puts down a furnace for each load, one after the other, waits for the largest, and takes them along again. */
+  async #smeltLoads([load, ...others]: { name: string; count: number }[], largest: number): Promise<void> {
+    const body = this.#body;
+    if (load === undefined) {
+      for (let left = largest * SMELT_SECONDS; left > 0; left -= 1) {
         await wait(1000);
         await body.lookOut();
       }
+      return;
+    }
+    const fuel = await this.#fuelFor(load.count);
+    const id = (name: string) => this.bot.registry.itemsByName[name]!.id;
+    await body.withPlaced("furnace", async (block) => {
       await this.#atFurnace(block, async (furnace) => {
-        for (let left = SMELT_SPARE_SECONDS; left > 0 && (furnace.outputItem()?.count ?? 0) < count; left -= 1) {
+        await furnace.putFuel(id(fuel.name), null, fuel.count);
+        await furnace.putInput(id(load.name), null, load.count);
+      });
+      await this.#smeltLoads(others, largest);
+      await this.#atFurnace(block, async (furnace) => {
+        for (let left = SMELT_SPARE_SECONDS; left > 0 && (furnace.outputItem()?.count ?? 0) < load.count; left -= 1) {
           await wait(1000);
         }
         if (furnace.outputItem() !== null) {
@@ -391,7 +576,76 @@ export class Player {
         }
       });
     });
-    this.#note("smelted", { ingots: body.carried("iron_ingot") });
+  }
+
+  /** Coal for so many things in a furnace, or else planks, as far as they go. */
+  async #fuelFor(count: number): Promise<{ name: string; count: number }> {
+    const { carried } = this.#body;
+    const coal = Math.ceil(count / 8);
+    if (carried("coal") >= coal) {
+      return { name: "coal", count: coal };
+    }
+    const wanted = Math.ceil(count / 1.5);
+    await this.#planks(canSaw(carried, wanted) ? wanted : 2);
+    const name = PLANKS.toSorted((one, other) => carried(other) - carried(one))[0]!;
+    if (carried(name) < 2) {
+      throw new Setback("nothing to burn");
+    }
+    return { name, count: Math.min(wanted, carried(name)) };
+  }
+
+  /** Digs gravel, the same again and again, until there is a flint in it. */
+  async #getFlint(): Promise<void> {
+    const body = this.#body;
+    if (body.carried("gravel") === 0) {
+      return this.#search(Math.max(DIAMOND_HEIGHT, body.feet().y), () => body.carried("gravel") + body.carried("flint") > 0);
+    }
+    const at = await body.roomFor();
+    while (body.carried("flint") === 0 && body.carried("gravel") > 0) {
+      await body.place(at, ["gravel"]);
+      await body.dig(at);
+      await wait(300);
+      await body.pickUp(["gravel", "flint"], 5, at);
+    }
+    this.#note("dug gravel", { flint: body.carried("flint") });
+  }
+
+  /** Fills a bucket: from water in sight, or where it came upon some, or else from what it finds further on. */
+  async #fetchWater(): Promise<void> {
+    const body = this.#body;
+    const isNew = (at: Vec3) => !this.#givenUp.has(String(at));
+    const seen = seenBlocks(this.bot, ["water"], WATER_SIGHT, 10).filter((at) => body.isSource(at, "water")).find(isNew);
+    if (seen !== undefined) {
+      this.#givenUp.add(String(seen));
+      this.#note("goes to water", { at: String(seen) });
+      const middle = seen.offset(0.5, 0.5, 0.5);
+      if (!body.canReach(seen) || !isClearTo(this.bot, middle)) {
+        await body.walkNear(seen, 2, 40);
+      }
+      await body.scoop("water", middle);
+      return;
+    }
+    const here = body.feet();
+    const place = this.#known.water.toSorted((one, other) => one.from.distanceTo(here) - other.from.distanceTo(here))[0];
+    if (place !== undefined) {
+      this.#note("goes back to water", { at: String(place.at), from: String(place.from) });
+      this.#known.water = this.#known.water.filter((other) => other !== place);
+      await body.goTo(place.from);
+      for (let left = 4; left > 0 && body.carried("water_bucket") === 0; left -= 1) {
+        await body.tunnelTowards(place.at, Math.sign(place.at.y - body.feet().y) as -1 | 0 | 1);
+      }
+      return;
+    }
+    const home = this.#known.home!;
+    if (here.y >= home.y - TOO_DEEP) {
+      return this.#explore();
+    }
+    this.#drySteps += 1;
+    if (this.#drySteps < DRY_STEPS) {
+      return this.#onward(DIAMOND_HEIGHT);
+    }
+    this.#note("goes up for water");
+    return body.goTo(home);
   }
 
   async #atFurnace(block: Block, use: (furnace: Furnace) => Promise<void>): Promise<void> {

@@ -6,23 +6,33 @@ import type { goals } from "mineflayer-pathfinder";
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
 import { STONES } from "./needs.ts";
-import { aimsAt, eyes, neighbours, seesEntity } from "./sight.ts";
+import { aimsAt, eyes, isClearTo, neighbours, seesEntity } from "./sight.ts";
+import { Ways } from "./ways.ts";
 
 const { Movements, pathfinder, goals: goalKinds } = pathfinding;
 
 /** A step of the plan failed. What to do next is decided again from what the player carries. */
 export class Setback extends Error {}
 /** There is water, lava or a deep drop this way, so the tunnel has to go around. */
-export class DeadEnd extends Setback {}
+export class DeadEnd extends Setback {
+  /** The water or lava behind the block that was opened, if that is what is in the way. */
+  readonly fluid: { name: string; at: Vec3 } | undefined;
+
+  constructor(why: string, fluid?: { name: string; at: Vec3 }) {
+    super(why);
+    this.fluid = fluid;
+  }
+}
 /** The game is over for now: time ran out, or the player has to leave. */
 export class Over extends Error {}
 
 /** How far a player reaches, from the eyes to the middle of a block. */
 export const REACH = 4.4;
+export const HEADINGS = [new Vec3(1, 0, 0), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(0, 0, -1)];
 const TICK = 50;
 const HALF_WIDTH = 0.31;
 /** How close to the middle of a block the player stands to have room on all sides. */
-const CENTRED = 0.12;
+export const CENTRED = 0.12;
 /** How far a player falls below the next step without being hurt. */
 const SAFE_DROP = 2;
 /** Milliseconds until the next blow is worth its full strength. */
@@ -31,9 +41,12 @@ const PICKAXE_REST = 850;
 const HAND_REST = 500;
 /** From here on a player heals by itself. */
 const FULL_ENOUGH = 18;
+/** With less than this it can't run any more, and soon starves. */
+const HUNGRY = 7;
 export const MEATS = ["beef", "porkchop", "mutton"];
+const COOKED = MEATS.map((name) => `cooked_${name}`);
 /** Worth eating as found, the best first. */
-const FOODS = [...MEATS, "bread", "baked_potato", "apple", "carrot", "rabbit", "sweet_berries", "melon_slice"];
+const FOODS = [...COOKED, ...MEATS, "bread", "baked_potato", "apple", "carrot", "rabbit", "sweet_berries", "melon_slice"];
 /** Mobs that attack, though the game's data doesn't call them hostile. */
 const OTHER_ATTACKERS = ["slime", "magma_cube", "phantom"];
 /** Mobs the game counts as hostile that leave a player alone who doesn't start it. */
@@ -41,13 +54,26 @@ const PEACEFUL_HOSTILES = ["enderman", "zombified_piglin"];
 /** Seconds without a blow after which a mob is out of reach, and how long it is then left alone. */
 const NO_BLOW = 8;
 const LEFT_ALONE = 15;
+/** How many steps of a way it knows the player walks at a time. */
+const LEG = 10;
 /** Milliseconds the path planner thinks at a time, and when it found nothing in that. */
 const THINKS = 40;
 const THINKS_HARD = 1500;
 /** What is cheap to leave behind in a hole. */
 const FILLERS = [...STONES, "dirt", "andesite", "diorite", "granite", "tuff", "cobbled_deepslate"];
-/** The one to use up first comes first. */
-const PICKAXES = ["wooden_pickaxe", "stone_pickaxe"];
+/** The one to use up first comes first. The diamond one lasts longer than all the rest. */
+const PICKAXES = ["diamond_pickaxe", "wooden_pickaxe", "stone_pickaxe", "iron_pickaxe"];
+/** The hardest block a player digs through who isn't after it: more than this takes minutes without the right pickaxe. */
+const HARDEST = 30;
+const ARMOUR = { iron_helmet: "head", iron_chestplate: "torso", iron_leggings: "legs", iron_boots: "feet", shield: "off-hand" } as const;
+const ARMOUR_SLOTS = { "head": 5, "torso": 6, "legs": 7, "feet": 8, "off-hand": 45 } as const;
+const FIRST_SLOT = 5;
+/** What the player keeps when its pockets fill up, and how many stacks of stone and dirt to fill holes with. */
+const KEPT = /pickaxe|sword|shield|bucket|iron|diamond|gold|coal|_log$|_planks$|stick|crafting_table|furnace|flint|obsidian|netherrack/;
+const KEPT_FILLERS = 3;
+const FREE_SLOTS = 4;
+/** Mobs a raised shield helps against, between the player's blows. */
+const SHIELDED_FROM = ["skeleton", "stray", "bogged", "parched", "creeper", "pillager", "piglin"];
 /** Lava, and all that is under water. */
 const FLUIDS = ["water", "lava", "seagrass", "tall_seagrass", "kelp", "kelp_plant", "bubble_column"];
 
@@ -63,15 +89,20 @@ export class Body {
   #isDead = false;
   /** Where the tunnel dug last came from, the newest place last. */
   #trail: Vec3[] = [];
-  /** Whether a table or a furnace of the player's stands in the world. */
-  #hasPlaced = false;
+  /** How many tables and furnaces of the player's stand in the world. */
+  #placed = 0;
   /** Mobs out of reach, by their id, with the time until which they are left alone. */
   readonly #leftAlone = new Map<number, number>();
+  /** The ways the player has gone in each dimension. */
+  readonly #ways: Map<string, Ways>;
+  /** Where the player died and whether what it carried burnt there. The next thing it does is told. */
+  #death: { at: Vec3; dimension: string; isBurnt: boolean } | undefined;
   #digsByHand = false;
   readonly #isOver: () => boolean;
 
-  constructor(bot: Bot, note: Note, isOver: () => boolean) {
+  constructor(bot: Bot, ways: Map<string, Ways>, note: Note, isOver: () => boolean) {
     this.bot = bot;
+    this.#ways = ways;
     this.#isOver = isOver;
     this.note = note;
     bot.loadPlugin(pathfinder);
@@ -92,12 +123,76 @@ export class Body {
     bot.on("death", () => {
       this.#isDead = true;
       this.#trail = [];
+      const at = bot.entity.position.floored();
+      this.#death = { at, dimension: bot.game.dimension, isBurnt: bot.blockAt(at)?.name === "lava" };
     });
     bot.on("spawn", () => { this.#isDead = false; });
+    bot.on("respawn", () => { this.#trail = []; });
+    bot.on("physicsTick", () => {
+      if (!this.#isDead && bot.entity.onGround && bot.blockAt(bot.entity.position) !== null) {
+        this.ways().add(this.feet());
+      }
+    });
   }
 
+  /** What is in the player's pockets and hands and what it wears. */
   readonly carried = (name: string): number =>
-    this.bot.inventory.items().filter((item) => item.name === name).reduce((sum, item) => sum + item.count, 0);
+    this.bot.inventory.slots.slice(FIRST_SLOT).filter((item) => item?.name === name).reduce((sum, item) => sum + item!.count, 0);
+
+  /** The ways it has gone in the dimension it is in. */
+  ways(): Ways {
+    const { dimension } = this.bot.game;
+    const known = this.#ways.get(dimension) ?? new Ways();
+    this.#ways.set(dimension, known);
+    return known;
+  }
+
+  /** Where the player died since this was asked last. */
+  takeDeath(): { at: Vec3; dimension: string; isBurnt: boolean } | undefined {
+    const death = this.#death;
+    this.#death = undefined;
+    return death;
+  }
+
+  /** Puts on what it carries and doesn't wear. */
+  async wear(): Promise<void> {
+    for (const [name, place] of Object.entries(ARMOUR)) {
+      const item = this.bot.inventory.items().find((one) => one.name === name);
+      if (item !== undefined && this.bot.inventory.slots[ARMOUR_SLOTS[place]] == null) {
+        await this.attempt(`putting on ${name}`, this.bot.equip(item, place));
+        this.note("wears", { name });
+      }
+    }
+  }
+
+  /** Throws away stone and the like behind it before its pockets are full, so that ore still fits in. */
+  async tidy(): Promise<void> {
+    const { bot } = this;
+    if (bot.inventory.emptySlotCount() >= FREE_SLOTS) {
+      return;
+    }
+    let fillers = 0;
+    let gravel = 0;
+    const junk = bot.inventory.items().toSorted((one, other) => other.count - one.count).filter(({ name }) => {
+      if (KEPT.test(name) || FOODS.includes(name)) {
+        return false;
+      }
+      if (name === "gravel") {
+        gravel += 1;
+        return gravel > 1;
+      }
+      fillers += Number(FILLERS.includes(name));
+      return !FILLERS.includes(name) || fillers > KEPT_FILLERS;
+    });
+    const behind = this.#trail.at(-2);
+    if (behind !== undefined) {
+      await bot.lookAt(behind.offset(0.5, 1.6, 0.5), true);
+    }
+    for (const item of junk) {
+      await this.attempt(`throwing away ${item.name}`, bot.tossStack(item));
+    }
+    this.note("tidies up", { stacks: junk.length });
+  }
 
   /** The block the player stands in: at an edge, the one whose floor carries the player. */
   feet(): Vec3 {
@@ -137,7 +232,7 @@ export class Body {
   }
 
   #hasToLeave(): boolean {
-    return !this.#hasPlaced && this.#isOver();
+    return this.#placed === 0 && this.#isOver();
   }
 
   /** Before each thing the player does: whoever attacks comes first. It doesn't leave while its table or furnace stands. */
@@ -157,6 +252,12 @@ export class Body {
       }
       throw new DeadEnd("the tunnel is flooded");
     }
+  }
+
+  /** What the trail is up to a place on it, or all of it when the place isn't on it. */
+  #trailTo(at: Vec3): Vec3[] {
+    const index = this.#trail.findIndex((other) => other.equals(at));
+    return index < 0 ? this.#trail : this.#trail.slice(0, index);
   }
 
   /** Goes back up the tunnel it dug, at most so many steps, and says how many it went. */
@@ -202,6 +303,8 @@ export class Body {
       await this.hold(weapon);
     }
     const rest = weapon === undefined ? HAND_REST : weapon === "stone_sword" ? SWORD_REST : PICKAXE_REST;
+    const hasShield = bot.inventory.slots[ARMOUR_SLOTS["off-hand"]]?.name === "shield";
+    let isShielded = false;
     const start = Date.now();
     let hit = 0;
     try {
@@ -216,17 +319,25 @@ export class Body {
         }
         await bot.lookAt(mob.position.offset(0, mob.height * 0.7, 0), true);
         const distance = mob.position.distanceTo(bot.entity.position);
+        const isResting = Date.now() - hit < rest - 150;
+        const wantsShield = hasShield && isResting && distance < 4 && SHIELDED_FROM.includes(mob.name ?? "");
+        if (wantsShield !== isShielded) {
+          wantsShield ? bot.activateItem(true) : bot.deactivateItem();
+          isShielded = wantsShield;
+        }
         if (distance < 3 && Date.now() - hit >= rest) {
           bot.attack(mob);
           hit = Date.now();
         }
-        const isResting = Date.now() - hit < rest - 150;
         bot.setControlState("back", attacks(mob) && this.#canStep(mob, -1) && (distance < 2.2 || (isResting && distance < 3)));
         bot.setControlState("forward", !isResting && distance >= 2.8 && mob.name !== "creeper" && this.#canStep(mob, 1));
         bot.setControlState("jump", (bot.entity as { isCollidedHorizontally?: boolean }).isCollidedHorizontally === true && distance >= 2.8);
         await wait(TICK);
       }
     } finally {
+      if (isShielded) {
+        bot.deactivateItem();
+      }
       bot.clearControlStates();
     }
   }
@@ -249,6 +360,13 @@ export class Body {
       return await doing;
     } catch (error) {
       throw new Setback(`${what}: ${(error as Error).message}`);
+    }
+  }
+
+  /** Eats when it is hurt or hungry. */
+  async eatIfNeeded(): Promise<void> {
+    if (this.bot.health <= 14 || this.bot.food < HUNGRY) {
+      await this.eat();
     }
   }
 
@@ -325,9 +443,45 @@ export class Body {
     await this.walk(new goalKinds.GoalNearXZ(x, z, near), seconds);
   }
 
+  /**
+   * Goes to a place it has been in, the way it knows. Where the path planner finds no way between two places on it, a block
+   * is in the way, and the player digs on to the next.
+   */
+  async goTo(target: Vec3): Promise<void> {
+    const ways = this.ways();
+    const start = ways.nearest(this.feet());
+    const way = start === undefined ? undefined : ways.between(start, target);
+    if (way === undefined) {
+      return this.walkNear(target, 1, 40);
+    }
+    for (let next = 0; next < way.length - 1 || !this.feet().equals(target);) {
+      next = Math.min(next + LEG, way.length - 1);
+      const at = way[next]!;
+      try {
+        await this.walkNear(at, next === way.length - 1 ? 0 : 1, 20);
+      } catch (error) {
+        if (!(error instanceof Setback) || error.message === "died") {
+          throw error;
+        }
+        for (let left = 2 * LEG; left > 0 && !this.feet().equals(at); left -= 1) {
+          await this.tunnelTowards(at, Math.sign(at.y - this.feet().y) as -1 | 0 | 1);
+        }
+      }
+    }
+  }
+
+  /** Whether one of the pickaxes it carries gets something out of this block. */
+  canHarvest(name: string): boolean {
+    const { harvestTools } = this.bot.registry.blocksByName[name]!;
+    return harvestTools === undefined || PICKAXES.some((pickaxe) => this.carried(pickaxe) > 0 && harvestTools[this.bot.registry.itemsByName[pickaxe]!.id] === true);
+  }
+
   async dig(at: Vec3): Promise<void> {
     await this.lookOut();
     const block = this.block(at);
+    if (block.diggable && (block.hardness ?? 0) > HARDEST && !this.canHarvest(block.name)) {
+      throw new DeadEnd(`${block.name} at ${at}`);
+    }
     if (!block.diggable) {
       throw new Setback(`${block.name} can't be dug`);
     }
@@ -349,7 +503,31 @@ export class Body {
         await this.attempt(`holding ${other.name}`, this.bot.equip(other, "hand"));
       }
     }
-    await this.attempt(`digging ${block.name}`, this.bot.dig(block, true));
+    if (!await this.#digUndisturbed(block)) {
+      await this.dig(at);
+    }
+  }
+
+  /** Digs a block, and says whether it got through before something attacked. */
+  async #digUndisturbed(block: Block): Promise<boolean> {
+    let isDisturbed = false;
+    const watch = setInterval(() => {
+      if (this.#isDead || this.#attacker() !== null) {
+        isDisturbed = true;
+        this.bot.stopDigging();
+      }
+    }, 250);
+    try {
+      await this.bot.dig(block, true);
+      return true;
+    } catch (error) {
+      if (isDisturbed) {
+        return false;
+      }
+      throw new Setback(`digging ${block.name}: ${(error as Error).message}`);
+    } finally {
+      clearInterval(watch);
+    }
   }
 
   /** Places a block against a side of a neighbour the crosshair gets to. */
@@ -376,6 +554,8 @@ export class Body {
     } finally {
       this.bot.clearControlStates();
     }
+    // No way back leads through what is filled now.
+    this.#trail = this.#trail.slice(this.#trail.findLastIndex((other) => other.equals(at)) + 1);
   }
 
   /** The neighbour to place a block against, if the crosshair gets to one from here. */
@@ -413,11 +593,59 @@ export class Body {
     await this.place(at, FILLERS);
   }
 
+  /** Whether this is water or lava that a bucket takes up: a source, not what flows from one. */
+  isSource(at: Vec3, name: string): boolean {
+    const block = this.block(at);
+    return block.name === name && Number(block.getProperties().level) === 0;
+  }
+
+  /** Dips an empty bucket into what the crosshair is on, and says whether it came up full. */
+  async scoop(name: "water" | "lava", point: Vec3): Promise<boolean> {
+    const { bot } = this;
+    const full = `${name}_bucket`;
+    const before = this.carried(full);
+    await this.hold("bucket");
+    await bot.lookAt(point, true);
+    await wait(TICK);
+    bot.activateItem();
+    for (let left = 10; left > 0; left -= 1) {
+      await wait(TICK);
+      if (this.carried(full) > before) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Empties a bucket against the side of a block the crosshair is on, and waits until it stands in the given place. */
+  async pour(name: "water" | "lava", point: Vec3, into: Vec3): Promise<void> {
+    const { bot } = this;
+    await this.hold(`${name}_bucket`);
+    await bot.lookAt(point, true);
+    await wait(TICK);
+    bot.activateItem();
+    for (let left = 20; left > 0; left -= 1) {
+      await wait(TICK);
+      if (this.block(into).name === name || (name === "water" && this.block(into.offset(0, -1, 0)).name === "obsidian")) {
+        return;
+      }
+    }
+    throw new Setback(`the ${name} didn't go into ${into}`);
+  }
+
+  /** Fills an empty bucket from water it came upon. */
+  async #takeWater(at: Vec3): Promise<void> {
+    const middle = at.offset(0.5, 0.5, 0.5);
+    if (this.carried("bucket") > 0 && this.carried("water_bucket") === 0 && this.isSource(at, "water") && this.canReach(at) && isClearTo(this.bot, middle)) {
+      this.note("dips for water", { at: String(at), isFull: await this.scoop("water", middle) });
+    }
+  }
+
   /**
    * Digs until the block is open, also when gravel falls into it. When water or lava is behind it, it is closed again. A
-   * player who stands in water already only minds the lava.
+   * player who stands in water already only minds the lava, and one who comes from above what is right below.
    */
-  async open(at: Vec3): Promise<void> {
+  async open(at: Vec3, isFromAbove = false): Promise<void> {
     for (let left = 12; left > 0; left -= 1) {
       if (!this.isSolid(at) || this.isFluid(at)) {
         break;
@@ -429,11 +657,13 @@ export class Body {
       throw new Setback(`the block at ${at} stays closed`);
     }
     const isWet = this.isWet();
-    const fluid = [at, ...neighbours(at)].find((next) => isWet ? this.block(next).name === "lava" : this.isFluid(next));
+    const behind = [at, ...neighbours(at)].filter((next) => !isFromAbove || !next.equals(at.offset(0, -1, 0)));
+    const fluid = behind.find((next) => isWet ? this.block(next).name === "lava" : this.isFluid(next));
     if (fluid !== undefined) {
       const { name } = this.block(fluid);
+      await this.#takeWater(fluid);
       await this.fill(at);
-      throw new DeadEnd(`${name} at ${fluid}`);
+      throw new DeadEnd(`${name} at ${fluid}`, { name, at: fluid });
     }
   }
 
@@ -457,7 +687,7 @@ export class Body {
     }
     await this.stepTo(landing ?? to, dy === 1, hasFloor ? undefined : CENTRED);
     if (!isFromWater) {
-      this.#trail.push(from);
+      this.#trail = [...this.#trailTo(from), from];
     }
   }
 
@@ -534,14 +764,14 @@ export class Body {
 
   /**
    * Goes over what lies nearby. Above ground it goes on foot to what it sees. With the place of a block it dug, it also knows
-   * that something fell there, and digs to it.
+   * that something fell there, and digs to it. Without names it takes everything.
    */
-  async pickUp(names: string[], distance: number, dug?: Vec3): Promise<void> {
+  async pickUp(names: string[] | undefined, distance: number, dug?: Vec3): Promise<void> {
     const isKnown = (drop: Entity) => seesEntity(this.bot, drop) || (dug !== undefined && drop.position.distanceTo(dug.offset(0.5, 0.5, 0.5)) < 1.5);
     const given = new Set<number>();
     for (let left = 8; left > 0; left -= 1) {
       const drop = this.bot.nearestEntity((entity) => entity.name === "item" && !given.has(entity.id)
-        && names.includes(entity.getDroppedItem()?.name ?? "") && entity.position.distanceTo(this.bot.entity.position) < distance && isKnown(entity));
+        && (names === undefined || names.includes(entity.getDroppedItem()?.name ?? "")) && entity.position.distanceTo(this.bot.entity.position) < distance && isKnown(entity));
       if (drop === null) {
         return;
       }
@@ -564,9 +794,9 @@ export class Body {
 
   /** Puts a table or a furnace down, uses it, and takes it along again with what was in it. */
   async withPlaced(name: string, use: (block: Block) => Promise<void>): Promise<void> {
-    const at = await this.#roomFor();
+    const at = await this.roomFor();
     await this.place(at, [name]);
-    this.#hasPlaced = true;
+    this.#placed += 1;
     try {
       await use(this.block(at));
       await this.#takeAlong(at, name);
@@ -576,7 +806,7 @@ export class Body {
       }
       throw error;
     } finally {
-      this.#hasPlaced = false;
+      this.#placed -= 1;
     }
   }
 
@@ -586,12 +816,12 @@ export class Body {
     }
     await this.dig(at);
     await wait(300);
-    await this.pickUp([name, "raw_iron", "iron_ingot"], 5, at);
+    await this.pickUp([name, "raw_iron", "iron_ingot", ...MEATS, ...COOKED], 5, at);
   }
 
-  async #roomFor(): Promise<Vec3> {
+  async roomFor(): Promise<Vec3> {
     const feet = this.feet();
-    const sides = [new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)].map((side) => feet.plus(side));
+    const sides = HEADINGS.map((side) => feet.plus(side));
     const ready = (at: Vec3) => !this.isSolid(at) && !this.isFluid(at) && this.isSolid(at.offset(0, -1, 0));
     const free = sides.find(ready);
     if (free !== undefined) {
