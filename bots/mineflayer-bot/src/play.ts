@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
-import { Body, DeadEnd, HEADINGS, MEATS, Over, REACH, Setback, type Note } from "./body.ts";
+import { Body, DeadEnd, HEADINGS, MEATS, Over, REACH, Setback, type Note, WEAK } from "./body.ts";
 import { chooseCourse } from "./course.ts";
 import type { Memory } from "./memory.ts";
 import {
@@ -37,7 +37,13 @@ const WAY_BACK = 30;
 const TRIES_FOR_LOST = 3;
 /** What makes going back for them worth it. */
 const WORTH_FETCHING = ["stone_pickaxe", "iron_pickaxe", "diamond_pickaxe", "raw_iron", "iron_ingot", "diamond", "iron_chestplate", "bucket"];
-const PREY = ["cow", "pig", "sheep"];
+const PREY = ["cow", "pig", "sheep", "chicken", "rabbit"];
+/** Meat for the whole trip, and enough to go on when it had to look for some. */
+const MEAT_ENOUGH = 8;
+const MEAT_TO_GO_ON = 5;
+/** So long it looks for something to eat, and so long it then does without. */
+const HUNT_MINUTES = 8;
+const HUNGRY_MINUTES = 15;
 /** A furnace takes 10 seconds for each ore. */
 const SMELT_SECONDS = 10;
 const SMELT_SPARE_SECONDS = 15;
@@ -62,6 +68,9 @@ export class Player {
   #heading = 0;
   readonly #givenUp = new Set<string>();
   #drySteps = 0;
+  /** Until when it looks for food, while it does, and before when it doesn't start again. */
+  #huntsUntil: number | undefined;
+  #huntsAgainAt = 0;
   #steps = 0;
 
   #task: Task | undefined;
@@ -181,7 +190,13 @@ export class Player {
       await this.#body.lookOut();
       await this.#body.wear();
       await this.#body.eatIfNeeded();
-      await (this.#known.lost === undefined ? this.#do(task) : this.#fetchLost());
+      if (this.#known.lost !== undefined) {
+        await this.#fetchLost();
+      } else if (this.#wantsToHunt()) {
+        await this.#findFood();
+      } else {
+        await this.#do(task);
+      }
     } catch (error) {
       if (!(error instanceof Setback)) {
         throw error;
@@ -246,6 +261,47 @@ export class Player {
     }
   }
 
+  #meat(): number {
+    return MEATS.reduce((sum, name) => sum + this.#body.carried(name), 0);
+  }
+
+  /** Whether food comes first: once it does, until there is enough of it or it took too long. */
+  #wantsToHunt(): boolean {
+    const now = Date.now();
+    if (this.bot.game.dimension !== "overworld" || now < this.#huntsAgainAt) {
+      return false;
+    }
+    if (this.#huntsUntil === undefined && this.#body.isInNeedOfFood()) {
+      this.#huntsUntil = now + HUNT_MINUTES * 60_000;
+      this.#note("needs food", { health: this.bot.health, food: this.bot.food });
+    }
+    if (this.#huntsUntil === undefined) {
+      return false;
+    }
+    const isOver = now > this.#huntsUntil;
+    if (isOver || this.#meat() >= MEAT_TO_GO_ON) {
+      this.#huntsUntil = undefined;
+      this.#huntsAgainAt = isOver ? now + HUNGRY_MINUTES * 60_000 : 0;
+      this.#note("goes on from the hunt", { meat: this.#meat(), health: this.bot.health, food: this.bot.food });
+      return false;
+    }
+    return true;
+  }
+
+  /** Goes up to where it came into the world and looks for animals there. */
+  async #findFood(): Promise<void> {
+    const body = this.#body;
+    const home = this.#known.home!;
+    if (body.feet().y < home.y - TOO_DEEP) {
+      return body.goTo(home);
+    }
+    const before = this.#meat();
+    await this.#huntSome();
+    if (this.#meat() === before) {
+      await this.#explore();
+    }
+  }
+
   /** Whether something else is due by now. */
   #nextWithout(task: Task): boolean {
     return nextTask({ carried: this.#body.carried, isInNether: false, wasInNether: false, hasPortal: false, obsidianPlaced: 0 }) !== task;
@@ -279,6 +335,7 @@ export class Player {
 
   async #gatherWood(): Promise<void> {
     const body = this.#body;
+    await this.#hunt();
     const target = seenBlocks(this.bot, LOGS, 80, 12).find((at) => !this.#givenUp.has(String(at)));
     const home = this.#known.home!;
     if (target === undefined && body.feet().y < home.y - TOO_DEEP && body.ways().nearest(body.feet()) !== undefined) {
@@ -317,12 +374,12 @@ export class Player {
   async #huntSome(): Promise<void> {
     const body = this.#body;
     const { bot } = this;
-    const meat = () => MEATS.reduce((sum, name) => sum + body.carried(name), 0);
-    for (let left = 5; left > 0 && meat() < 8; left -= 1) {
-      const prey = bot.nearestEntity((entity) => PREY.includes(entity.name ?? "") && entity.position.distanceTo(bot.entity.position) < 24 && seesEntity(bot, entity));
+    for (let left = 5; left > 0 && this.#meat() < MEAT_ENOUGH; left -= 1) {
+      const prey = bot.nearestEntity((entity) => PREY.includes(entity.name ?? "") && !this.#givenUp.has(`animal ${entity.id}`) && entity.position.distanceTo(bot.entity.position) < 24 && seesEntity(bot, entity));
       if (prey === null) {
         return;
       }
+      this.#givenUp.add(`animal ${prey.id}`);
       await body.walkNear(prey.position, 2, 12);
       const inSight = () => {
         const entity = bot.entities[prey.id];
@@ -331,7 +388,7 @@ export class Player {
       await body.strike(inSight, 12);
       await wait(300);
       await body.pickUp(MEATS, 8);
-      this.#note("hunted", { prey: prey.name, meat: meat() });
+      this.#note("hunted", { prey: prey.name, meat: this.#meat() });
     }
   }
 
@@ -493,7 +550,7 @@ export class Player {
       return this.#explore();
     }
     await body.eatIfNeeded();
-    if (this.bot.health <= 9 && this.bot.food >= 18) {
+    if (this.bot.health <= WEAK && this.bot.food >= 18) {
       await body.rest();
     }
     const course = chooseCourse(body.feet(), HEADINGS, this.#heading, wanted, this.#known.blocked);

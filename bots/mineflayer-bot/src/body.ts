@@ -33,6 +33,10 @@ const TICK = 50;
 const HALF_WIDTH = 0.31;
 /** How close to the middle of a block the player stands to have room on all sides. */
 export const CENTRED = 0.12;
+/** So much less health since it last looked out means that something hit it. */
+const HURT = 2;
+/** How many steps back into its tunnel are cover. */
+const COVER = 3;
 /** How far a player falls below the next step without being hurt. */
 const SAFE_DROP = 2;
 /** Milliseconds until the next blow is worth its full strength. */
@@ -41,12 +45,14 @@ const PICKAXE_REST = 850;
 const HAND_REST = 500;
 /** From here on a player heals by itself. */
 const FULL_ENOUGH = 18;
+/** With so little health the next fight may be the last. */
+export const WEAK = 10;
 /** With less than this it can't run any more, and soon starves. */
 const HUNGRY = 7;
-export const MEATS = ["beef", "porkchop", "mutton"];
+export const MEATS = ["beef", "porkchop", "mutton", "chicken", "rabbit"];
 const COOKED = MEATS.map((name) => `cooked_${name}`);
 /** Worth eating as found, the best first. */
-const FOODS = [...COOKED, ...MEATS, "bread", "baked_potato", "apple", "carrot", "rabbit", "sweet_berries", "melon_slice"];
+const FOODS = [...COOKED, "beef", "porkchop", "mutton", "bread", "baked_potato", "apple", "carrot", "rabbit", "sweet_berries", "melon_slice", "chicken"];
 /** Mobs that attack, though the game's data doesn't call them hostile. */
 const OTHER_ATTACKERS = ["slime", "magma_cube", "phantom"];
 /** Mobs the game counts as hostile that leave a player alone who doesn't start it. */
@@ -59,6 +65,8 @@ const LEG = 10;
 /** Milliseconds the path planner thinks at a time, and when it found nothing in that. */
 const THINKS = 40;
 const THINKS_HARD = 1500;
+/** They open when a block is placed against them, and stay where they are until they are done. */
+const WORKSTATIONS = ["crafting_table", "furnace"];
 /** What is cheap to leave behind in a hole. */
 const FILLERS = [...STONES, "dirt", "andesite", "diorite", "granite", "tuff", "cobbled_deepslate"];
 /** The one to use up first comes first. The diamond one lasts longer than all the rest. */
@@ -72,8 +80,8 @@ const FIRST_SLOT = 5;
 const KEPT = /pickaxe|sword|shield|bucket|iron|diamond|gold|coal|_log$|_planks$|stick|crafting_table|furnace|flint|obsidian|netherrack/;
 const KEPT_FILLERS = 3;
 const FREE_SLOTS = 4;
-/** Mobs a raised shield helps against, between the player's blows. */
-const SHIELDED_FROM = ["skeleton", "stray", "bogged", "parched", "creeper", "pillager", "piglin"];
+/** The player goes up to these behind its shield, and holds it up between its blows. */
+const SHOOTERS = ["skeleton", "stray", "bogged", "parched", "pillager", "piglin"];
 /** Lava, and all that is under water. */
 const FLUIDS = ["water", "lava", "seagrass", "tall_seagrass", "kelp", "kelp_plant", "bubble_column"];
 
@@ -98,6 +106,8 @@ export class Body {
   /** Where the player died and whether what it carried burnt there. The next thing it does is told. */
   #death: { at: Vec3; dimension: string; isBurnt: boolean } | undefined;
   #digsByHand = false;
+  /** Its health when it last looked out. */
+  #healthBefore = 0;
   readonly #isOver: () => boolean;
 
   constructor(bot: Bot, ways: Map<string, Ways>, note: Note, isOver: () => boolean) {
@@ -247,6 +257,7 @@ export class Body {
       throw new Setback("died");
     }
     await this.#fight();
+    await this.#takeCover();
     if (this.#trail.length > 0 && this.isWet()) {
       this.note("gets out of the water");
       while (this.#trail.length > 0 && this.isWet()) {
@@ -274,6 +285,29 @@ export class Body {
     return steps;
   }
 
+  /** Whoever is hurt by something it doesn't see, like arrows from the dark, goes back into its tunnel and closes it. */
+  async #takeCover(): Promise<void> {
+    const { health } = this.bot;
+    const isHurt = health <= this.#healthBefore - HURT;
+    this.#healthBefore = health;
+    if (!isHurt || this.#trail.length === 0 || this.isWet()) {
+      return;
+    }
+    const from = this.feet();
+    this.note("takes cover", { at: String(from), health });
+    let last = from;
+    for (let left = COVER; left > 0 && this.#trail.length > 0; left -= 1) {
+      last = this.feet();
+      await this.goBack(1);
+    }
+    for (const at of [last, last.offset(0, 1, 0)]) {
+      if (!this.isSolid(at) && !at.equals(this.feet().offset(0, 1, 0))) {
+        await this.fill(at);
+      }
+    }
+    throw new DeadEnd("something shoots from the dark", { name: "shooter", at: from });
+  }
+
   async #comeBack(): Promise<void> {
     for (let left = 200; this.#isDead && left > 0; left -= 1) {
       await wait(TICK);
@@ -295,6 +329,7 @@ export class Body {
     this.note("fight", { mob: first, health: this.bot.health });
     await this.strike(() => this.#attacker(), 30);
     this.note("fight over", { mob: first, health: this.bot.health });
+    this.#healthBefore = this.bot.health;
   }
 
   /** Hits whatever `find` gives until there is nothing left, at arm's length: it steps back from what comes close. */
@@ -306,6 +341,7 @@ export class Body {
     }
     const rest = weapon === undefined ? HAND_REST : weapon === "stone_sword" ? SWORD_REST : PICKAXE_REST;
     const hasShield = bot.inventory.slots[ARMOUR_SLOTS["off-hand"]]?.name === "shield";
+    /** Behind its shield a player is slow. */
     let isShielded = false;
     const start = Date.now();
     let hit = 0;
@@ -322,7 +358,8 @@ export class Body {
         await bot.lookAt(mob.position.offset(0, mob.height * 0.7, 0), true);
         const distance = mob.position.distanceTo(bot.entity.position);
         const isResting = Date.now() - hit < rest - 150;
-        const wantsShield = hasShield && isResting && distance < 4 && SHIELDED_FROM.includes(mob.name ?? "");
+        const shoots = SHOOTERS.includes(mob.name ?? "");
+        const wantsShield = hasShield && ((shoots && distance >= 3) || (isResting && distance < 4 && (shoots || mob.name === "creeper")));
         if (wantsShield !== isShielded) {
           wantsShield ? bot.activateItem(true) : bot.deactivateItem();
           isShielded = wantsShield;
@@ -331,6 +368,7 @@ export class Body {
           bot.attack(mob);
           hit = Date.now();
         }
+        bot.setControlState("sneak", isShielded);
         bot.setControlState("back", attacks(mob) && this.#canStep(mob, -1) && (distance < 2.2 || (isResting && distance < 3)));
         bot.setControlState("forward", !isResting && distance >= 2.8 && mob.name !== "creeper" && this.#canStep(mob, 1));
         bot.setControlState("jump", (bot.entity as { isCollidedHorizontally?: boolean }).isCollidedHorizontally === true && distance >= 2.8);
@@ -363,6 +401,12 @@ export class Body {
     } catch (error) {
       throw new Setback(`${what}: ${(error as Error).message}`);
     }
+  }
+
+  /** Whether it is so hurt or hungry that it has to find something to eat before anything else. */
+  isInNeedOfFood(): boolean {
+    const { health, food } = this.bot;
+    return !FOODS.some((name) => this.carried(name) > 0) && (food < HUNGRY || (health <= WEAK && food < FULL_ENOUGH));
   }
 
   /** Eats when it is hurt or hungry. */
@@ -562,7 +606,7 @@ export class Body {
 
   /** The neighbour to place a block against, if the crosshair gets to one from here. */
   #sideFor(at: Vec3): Vec3 | undefined {
-    return neighbours(at).find((next) => this.isSolid(next) && !["crafting_table", "furnace"].includes(this.block(next).name)
+    return neighbours(at).find((next) => this.isSolid(next) && !WORKSTATIONS.includes(this.block(next).name)
       && aimsAt(this.bot, next, at.minus(next)));
   }
 
@@ -736,7 +780,8 @@ export class Body {
         }
         await bot.lookAt(middle.offset(0, 1.62, 0), true);
         bot.setControlState("forward", distance() >= near);
-        bot.setControlState("sneak", near === CENTRED && distance() < 0.6);
+        // Sneaking keeps it from walking past the block, and from getting down to it.
+        bot.setControlState("sneak", near === CENTRED && distance() < 0.6 && bot.entity.position.y < to.y + 0.5);
         bot.setControlState("jump", (isUp || isInWater) && bot.entity.position.y < to.y - 0.1);
         await wait(TICK);
       }
@@ -829,7 +874,7 @@ export class Body {
     if (free !== undefined) {
       return free;
     }
-    const wall = sides.find((at) => this.isSolid(at));
+    const wall = sides.find((at) => this.isSolid(at) && !WORKSTATIONS.includes(this.block(at).name));
     if (wall === undefined) {
       throw new Setback("no room to put something down");
     }
