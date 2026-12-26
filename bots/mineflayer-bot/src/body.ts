@@ -586,6 +586,10 @@ export class Body {
     if (this.#standsPartlyIn(at)) {
       await this.stepTo(this.feet(), false, CENTRED);
     }
+    // Nothing goes where a flower grows.
+    if (!this.isSolid(at) && !this.isFluid(at) && !this.block(at).name.endsWith("air") && this.canReach(at)) {
+      await this.dig(at);
+    }
     await this.hold(name);
     try {
       const against = this.#sideFor(at) ?? await this.#leanOver(at);

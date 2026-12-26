@@ -3,6 +3,16 @@ import { Vec3 } from "vec3";
 /** Further apart than this, two places the player was in one after the other don't make a way: it fell far, or came to life again. */
 const ONE_STEP = 3.5;
 
+function nearestOf(places: Iterable<Vec3>, to: Vec3): Vec3 | undefined {
+  let best: Vec3 | undefined;
+  for (const at of places) {
+    if (best === undefined || at.distanceTo(to) < best.distanceTo(to)) {
+      best = at;
+    }
+  }
+  return best;
+}
+
 /** The ways the player has gone, by which it finds back to a place as a player who remembers them does. */
 export class Ways {
   readonly #next = new Map<string, Map<string, Vec3>>();
@@ -28,28 +38,35 @@ export class Ways {
 
   /** The place it has been in that is nearest to here. */
   nearest(to: Vec3): Vec3 | undefined {
-    let best: Vec3 | undefined;
-    for (const at of this.#places.values()) {
-      if (best === undefined || at.distanceTo(to) < best.distanceTo(to)) {
-        best = at;
-      }
+    return nearestOf(this.#places.values(), to);
+  }
+
+  /** The shortest way it knows from a place it has been in to where it comes nearest to another, or nothing when it doesn't know the first. */
+  towards(from: Vec3, to: Vec3): Vec3[] | undefined {
+    const cameFrom = this.#allFrom(from);
+    const end = nearestOf([...cameFrom.keys()].flatMap((key) => this.#places.get(key) ?? []), to);
+    if (end === undefined) {
+      return undefined;
     }
-    return best;
+    const way: Vec3[] = [];
+    for (let step: Vec3 | undefined = end; step !== undefined; step = cameFrom.get(String(step))) {
+      way.unshift(step);
+    }
+    return way;
   }
 
   /** The shortest way it knows between two places it has been in, both included, or nothing when it knows none. */
   between(from: Vec3, to: Vec3): Vec3[] | undefined {
+    const way = this.towards(from, to);
+    return way?.at(-1)?.equals(to) === true ? way : undefined;
+  }
+
+  /** Every place there is a way to, with the one before it on the shortest. */
+  #allFrom(from: Vec3): Map<string, Vec3 | undefined> {
     const cameFrom = new Map<string, Vec3 | undefined>([[String(from), undefined]]);
     const queue = [from];
     for (let next = 0; next < queue.length; next += 1) {
       const at = queue[next]!;
-      if (at.equals(to)) {
-        const way: Vec3[] = [];
-        for (let step: Vec3 | undefined = at; step !== undefined; step = cameFrom.get(String(step))) {
-          way.unshift(step);
-        }
-        return way;
-      }
       for (const [key, place] of this.#next.get(String(at)) ?? []) {
         if (!cameFrom.has(key)) {
           cameFrom.set(key, at);
@@ -57,6 +74,6 @@ export class Ways {
         }
       }
     }
-    return undefined;
+    return cameFrom;
   }
 }

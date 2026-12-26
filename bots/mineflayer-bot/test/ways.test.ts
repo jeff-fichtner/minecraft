@@ -24,3 +24,8 @@ test("a place reached again after a leap joins the ways", () => {
   const ways = walked([0, 0, 0], [1, 0, 0], [2, 0, 0], [50, 0, 0], [1, 0, 0], [1, 0, 1]);
   assert.equal(ways.between(new Vec3(1, 0, 1), new Vec3(2, 0, 0))?.length, 3);
 });
+
+test("where no way leads to a place it knows how to get near", () => {
+  const ways = walked([0, 0, 0], [1, 0, 0], [2, 0, 0], [3, -9, 0]);
+  assert.deepEqual(ways.towards(new Vec3(0, 0, 0), new Vec3(3, -9, 0))?.at(-1), new Vec3(2, 0, 0));
+});

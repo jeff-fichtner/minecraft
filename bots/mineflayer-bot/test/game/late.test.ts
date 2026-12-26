@@ -29,7 +29,7 @@ async function playOn(minutes: number, prepare: (server: GameServer, bot: Bot) =
     const notes: string[] = [];
     const end = Date.now() + minutes * MINUTES;
     let isThere = false;
-    const watch = setInterval(async () => { isThere ||= await isDone(server, bot, notes); }, 2000);
+    const watch = setInterval(async () => { isThere ||= await isDone(server, bot, notes); }, 1000);
     await new Player(bot, new Memory(), (what, more) => notes.push(`${what} ${JSON.stringify(more ?? {})}`), () => isThere || Date.now() > end).play(async () => true);
     clearInterval(watch);
     assert.ok(isThere || await isDone(server, bot, notes), notes.join("\n"));

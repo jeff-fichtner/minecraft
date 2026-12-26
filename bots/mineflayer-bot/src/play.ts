@@ -35,6 +35,8 @@ const ORES_IN_A_FURNACE = 5;
 const WAY_BACK = 30;
 /** How often it sets out for the things it lost in a death. */
 const TRIES_FOR_LOST = 3;
+/** So many steps it digs from the last place it knows on the way there. */
+const DIGS_FOR_LOST = 16;
 /** What makes going back for them worth it. */
 const WORTH_FETCHING = ["stone_pickaxe", "iron_pickaxe", "diamond_pickaxe", "raw_iron", "iron_ingot", "diamond", "iron_chestplate", "bucket"];
 const PREY = ["cow", "pig", "sheep", "chicken", "rabbit"];
@@ -176,7 +178,12 @@ export class Player {
     if (lost.dimension !== this.bot.game.dimension) {
       return lost.dimension === "the_nether" ? this.#portal.enter() : this.#portal.leave();
     }
-    await body.goTo(body.ways().nearest(lost.at) ?? lost.at);
+    const start = body.ways().nearest(body.feet());
+    await body.goTo((start && body.ways().towards(start, lost.at)?.at(-1)) ?? lost.at);
+    // It may have fallen on from the last place it walked in.
+    for (let left = DIGS_FOR_LOST; left > 0 && body.feet().distanceTo(lost.at) > 2; left -= 1) {
+      await this.#digOn(lost.at);
+    }
     await wait(500);
     for (let left = 4; left > 0; left -= 1) {
       await body.pickUp(undefined, 10);
@@ -326,6 +333,25 @@ export class Player {
     } else if (name === "water" && this.#body.isSource(at, "water")) {
       this.#known.water.push({ at, from: this.#body.feet() });
     }
+  }
+
+  /** One step towards a place, in the first direction that works, the one that leads there first. */
+  async #digOn(target: Vec3): Promise<void> {
+    const body = this.#body;
+    const from = body.feet();
+    const dy = Math.sign(target.y - from.y) as -1 | 0 | 1;
+    let problem: Setback | undefined;
+    for (const { x, z } of HEADINGS.toSorted((one, other) => from.plus(one).distanceTo(target) - from.plus(other).distanceTo(target))) {
+      try {
+        return await body.tunnel(x, z, dy);
+      } catch (error) {
+        if (!(error instanceof Setback) || error.message === "died") {
+          throw error;
+        }
+        problem = error;
+      }
+    }
+    throw problem!;
   }
 
   /** What fails here again and again may work one block further, or one block up. */
