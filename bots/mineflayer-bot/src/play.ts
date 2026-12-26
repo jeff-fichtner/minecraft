@@ -1,14 +1,15 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
-import { Body, Flooded, REACH, Setback, type Note } from "./body.ts";
+import { Body, Flooded, MEATS, REACH, Setback, type Note } from "./body.ts";
 import { LOGS, nextTask, ORES, PLANKS, planksIn, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task } from "./needs.ts";
-import { eyes, seenBlocks, sees } from "./sight.ts";
+import { eyes, seenBlocks, sees, seesEntity } from "./sight.ts";
 import type { Bot } from "mineflayer";
 
 const IRON = ["iron_ore", "deepslate_iron_ore"];
 /** The height with the most iron below the mountains. */
 const IRON_HEIGHT = 16;
 const HEADINGS = [new Vec3(1, 0, 0), new Vec3(0, 0, 1), new Vec3(-1, 0, 0), new Vec3(0, 0, -1)];
+const PREY = ["cow", "pig", "sheep"];
 const SMELT_SECONDS = 11;
 const SAME_FAILURES = 3;
 const AFTER_CLICKS = 400;
@@ -70,6 +71,7 @@ export class Player {
       case "wood":
         return this.#gatherWood();
       case "wooden pickaxe":
+        await this.#hunt();
         return this.#makeTools(["wooden_pickaxe"]);
       case "stone":
         return this.#goDown(() => stoneIn(carried) >= STONE_FOR_THE_TOOLS);
@@ -119,6 +121,24 @@ export class Player {
     await body.pickUp(LOGS, 8);
     if (LOGS.reduce((sum, log) => sum + body.carried(log), 0) === before) {
       this.#givenUp.add(String(target));
+    }
+  }
+
+  /** Takes some meat along when there are animals in sight, to heal with later. */
+  async #hunt(): Promise<void> {
+    const body = this.#body;
+    const { bot } = this;
+    const meat = () => MEATS.reduce((sum, name) => sum + body.carried(name), 0);
+    for (let left = 3; left > 0 && meat() < 4; left -= 1) {
+      const prey = bot.nearestEntity((entity) => PREY.includes(entity.name ?? "") && entity.position.distanceTo(bot.entity.position) < 24 && seesEntity(bot, entity));
+      if (prey === null) {
+        return;
+      }
+      await body.walkNear(prey.position, 2, 12);
+      await body.strike(() => bot.entities[prey.id] ?? null, 12);
+      await wait(300);
+      await body.pickUp(MEATS, 8);
+      this.#note("hunted", { prey: prey.name, meat: meat() });
     }
   }
 
@@ -206,7 +226,10 @@ export class Player {
 
   async #onward(dy: -1 | 0): Promise<void> {
     const body = this.#body;
-    if (this.bot.health <= 8 && this.bot.food >= 18) {
+    if (this.bot.health <= 14) {
+      await body.eat();
+    }
+    if (this.bot.health <= 9 && this.bot.food >= 18) {
       await body.rest();
     }
     const { x, z } = HEADINGS[this.#heading]!;

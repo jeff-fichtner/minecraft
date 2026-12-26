@@ -23,7 +23,15 @@ const HALF_WIDTH = 0.31;
 const CENTRED = 0.12;
 /** How far a player falls below the next step without being hurt. */
 const SAFE_DROP = 2;
-const SWORD_REST = 650;
+/** Milliseconds until the next blow is worth its full strength. */
+const SWORD_REST = 640;
+const PICKAXE_REST = 850;
+const HAND_REST = 500;
+/** From here on a player heals by itself. */
+const FULL_ENOUGH = 18;
+export const MEATS = ["beef", "porkchop", "mutton"];
+/** Worth eating as found, the best first. */
+const FOODS = [...MEATS, "bread", "baked_potato", "apple", "carrot", "rabbit", "sweet_berries", "melon_slice"];
 /** Mobs the game counts as hostile that leave a player alone who doesn't start it. */
 const PEACEFUL_HOSTILES = ["enderman", "zombified_piglin"];
 /** What is cheap to leave behind in a hole. */
@@ -67,10 +75,16 @@ export class Body {
   readonly carried = (name: string): number =>
     this.bot.inventory.items().filter((item) => item.name === name).reduce((sum, item) => sum + item.count, 0);
 
-  /** The block the player's feet are in. */
+  /** The block the player stands in: at an edge, the one whose floor carries the player. */
   feet(): Vec3 {
     const { x, y, z } = this.bot.entity.position;
-    return new Vec3(Math.floor(x), Math.floor(y + 0.2), Math.floor(z));
+    const middle = new Vec3(Math.floor(x), Math.floor(y + 0.2), Math.floor(z));
+    if (!this.bot.entity.onGround || this.isSolid(middle.offset(0, -1, 0))) {
+      return middle;
+    }
+    const near = [-HALF_WIDTH, HALF_WIDTH].flatMap((dx) => [-HALF_WIDTH, HALF_WIDTH].flatMap((dz) => [[dx, 0], [0, dz], [dx, dz]] as const));
+    const carrying = near.map(([dx, dz]) => new Vec3(Math.floor(x + dx), middle.y, Math.floor(z + dz)));
+    return carrying.find((at) => this.isSolid(at.offset(0, -1, 0))) ?? middle;
   }
 
   block(at: Vec3): Block {
@@ -132,36 +146,74 @@ export class Body {
   #attacker(): Entity | null {
     const { bot } = this;
     return bot.nearestEntity((entity) => entity.type === "hostile" && !PEACEFUL_HOSTILES.includes(entity.name ?? "")
-      && entity.position.distanceTo(bot.entity.position) < 5 && seesEntity(bot, entity));
+      && entity.position.distanceTo(bot.entity.position) < 6 && seesEntity(bot, entity));
   }
 
   async #fight(): Promise<void> {
-    const { bot } = this;
-    let last: string | undefined;
-    for (let left = 40; left > 0 && !this.#isDead; left -= 1) {
-      const mob = this.#attacker();
-      if (mob === null) {
-        break;
-      }
-      if (last === undefined) {
-        this.note("fight", { mob: mob.name, health: bot.health });
-        const weapon = ["stone_sword", ...PICKAXES.toReversed()].find((name) => this.carried(name) > 0);
-        if (weapon !== undefined) {
-          await this.hold(weapon);
-        }
-      }
-      last = mob.name;
-      await bot.lookAt(mob.position.offset(0, mob.height * 0.7, 0), true);
-      if (mob.position.distanceTo(bot.entity.position) < 3.2) {
-        bot.attack(mob);
-      }
-      // Stepping back between blows keeps a creeper from going off.
-      bot.setControlState("back", mob.name === "creeper");
-      await wait(SWORD_REST);
+    if (this.#attacker() === null) {
+      return;
     }
-    if (last !== undefined) {
-      bot.setControlState("back", false);
-      this.note("fight over", { mob: last, health: bot.health });
+    const first = this.#attacker()?.name;
+    this.note("fight", { mob: first, health: this.bot.health });
+    await this.strike(() => this.#attacker(), 30);
+    this.note("fight over", { mob: first, health: this.bot.health });
+  }
+
+  /** Hits whatever `find` gives until there is nothing left, at arm's length: it steps back from what comes close. */
+  async strike(find: () => Entity | null, seconds: number): Promise<void> {
+    const { bot } = this;
+    const weapon = ["stone_sword", ...PICKAXES.toReversed()].find((name) => this.carried(name) > 0);
+    if (weapon !== undefined) {
+      await this.hold(weapon);
+    }
+    const rest = weapon === undefined ? HAND_REST : weapon === "stone_sword" ? SWORD_REST : PICKAXE_REST;
+    let hit = 0;
+    try {
+      for (const end = Date.now() + seconds * 1000; Date.now() < end && !this.#isDead;) {
+        const mob = find();
+        if (mob === null) {
+          return;
+        }
+        await bot.lookAt(mob.position.offset(0, mob.height * 0.7, 0), true);
+        const distance = mob.position.distanceTo(bot.entity.position);
+        if (distance < 3 && Date.now() - hit >= rest) {
+          bot.attack(mob);
+          hit = Date.now();
+        }
+        const isResting = Date.now() - hit < rest - 150;
+        const isBackFree = this.#hasRoomBehind(mob);
+        bot.setControlState("back", mob.type === "hostile" && isBackFree && (distance < 2.2 || (isResting && distance < 3)));
+        bot.setControlState("forward", !isResting && distance >= 2.8 && mob.name !== "creeper");
+        bot.setControlState("jump", (bot.entity as { isCollidedHorizontally?: boolean }).isCollidedHorizontally === true && distance >= 2.8);
+        await wait(TICK);
+      }
+    } finally {
+      bot.clearControlStates();
+    }
+  }
+
+  /** Whether the player can step back from a mob without falling or bumping into something. */
+  #hasRoomBehind(mob: Entity): boolean {
+    const away = this.bot.entity.position.minus(mob.position);
+    const length = Math.hypot(away.x, away.z) || 1;
+    const behind = this.bot.entity.position.offset(away.x / length * 0.9, 0.2, away.z / length * 0.9).floored();
+    return !this.isSolid(behind) && !this.isSolid(behind.offset(0, 1, 0)) && !this.isFluid(behind) && this.isSolid(behind.offset(0, -1, 0));
+  }
+
+  /** Eats what it carries until it is full enough to heal. */
+  async eat(): Promise<void> {
+    while (this.bot.food < FULL_ENOUGH) {
+      const food = FOODS.find((name) => this.carried(name) > 0);
+      if (food === undefined) {
+        return;
+      }
+      await this.hold(food);
+      try {
+        await this.bot.consume();
+      } catch (error) {
+        throw new Setback(`eating ${food}: ${(error as Error).message}`);
+      }
+      this.note("ate", { food, now: this.bot.food });
     }
   }
 
@@ -304,10 +356,16 @@ export class Body {
       await this.open(at);
     }
     const landing = dy === -1 ? this.#landingBelow(to) : undefined;
-    if (landing === undefined && !this.isSolid(to.offset(0, -1, 0))) {
-      await this.fill(to.offset(0, -1, 0));
+    const floor = to.offset(0, -1, 0);
+    const hasFloor = landing !== undefined || this.isSolid(floor);
+    if (!hasFloor) {
+      if (dy === -1 && !neighbours(floor).some((next) => this.isSolid(next))) {
+        // Over a wide drop there is nothing to build a stair on, only a bridge.
+        return this.tunnel(dx, dz, 0);
+      }
+      await this.fill(floor);
     }
-    await this.stepTo(landing ?? to, dy === 1);
+    await this.stepTo(landing ?? to, dy === 1, hasFloor ? undefined : CENTRED);
     this.#trail.push(from);
   }
 
@@ -383,7 +441,7 @@ export class Body {
         if (isBelow) {
           await this.#digTo(drop);
         } else {
-          await this.walkNear(drop.position.floored(), 0, 6);
+          await this.walkNear(drop.position.floored(), 0, 4);
         }
         await wait(300);
       } catch (error) {
@@ -436,7 +494,7 @@ export class Body {
         await this.fill(at);
       }
     }
-    for (let left = 90; left > 0 && bot.health < 18 && bot.food >= 18; left -= 1) {
+    for (let left = 90; left > 0 && bot.health < 18 && bot.food >= FULL_ENOUGH; left -= 1) {
       await wait(1000);
       await this.lookOut();
     }
