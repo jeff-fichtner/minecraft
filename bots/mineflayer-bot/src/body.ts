@@ -82,6 +82,8 @@ const KEPT_FILLERS = 3;
 const FREE_SLOTS = 4;
 /** The player goes up to these behind its shield, and holds it up between its blows. */
 const SHOOTERS = ["skeleton", "stray", "bogged", "parched", "pillager", "piglin"];
+/** They fall when what is below them is gone, as soon as something beside them changes. */
+const LOOSE = ["gravel", "sand", "red_sand"];
 /** Lava, and all that is under water. */
 const FLUIDS = ["water", "lava", "seagrass", "tall_seagrass", "kelp", "kelp_plant", "bubble_column"];
 
@@ -124,7 +126,8 @@ export class Body {
       }
     }
     moves.allowParkour = false;
-    moves.maxDropDown = 3;
+    // Counted from the feet down to the block it lands on.
+    moves.maxDropDown = SAFE_DROP + 2;
     // It would place blocks against sides the player can't see.
     moves.scafoldingBlocks = [];
     moves.allow1by1towers = false;
@@ -503,17 +506,25 @@ export class Body {
     for (let next = 0; next < way.length - 1 || !this.feet().equals(target);) {
       next = Math.min(next + LEG, way.length - 1);
       const at = way[next]!;
-      try {
-        await this.walkNear(at, next === way.length - 1 ? 0 : 1, 20);
-      } catch (error) {
-        if (!(error instanceof Setback) || error.message === "died") {
-          throw error;
-        }
-        for (let left = 2 * LEG; left > 0 && !this.feet().equals(at); left -= 1) {
-          await this.tunnelTowards(at, Math.sign(at.y - this.feet().y) as -1 | 0 | 1);
-        }
+      const near = next === way.length - 1 ? 0 : 1;
+      if (this.#seesPath(at, near)) {
+        await this.walkNear(at, near, 20);
+        continue;
+      }
+      for (let left = 2 * LEG; left > 0 && !this.feet().equals(at); left -= 1) {
+        await this.tunnelTowards(at, Math.sign(at.y - this.feet().y) as -1 | 0 | 1);
+      }
+      if (!this.feet().equals(at)) {
+        throw new Setback(`couldn't dig on to ${at}`);
       }
     }
+  }
+
+  /** Whether the path planner has a whole path there: without one it walks off to wherever may be nearer. */
+  #seesPath(at: Vec3, near: number): boolean {
+    const { pathfinder: planner } = this.bot;
+    planner.tickTimeout = THINKS_HARD;
+    return planner.getPathTo(planner.movements, new goalKinds.GoalNear(at.x, at.y, at.z, near)).status === "success";
   }
 
   /** Whether one of the pickaxes it carries gets something out of this block. */
@@ -701,7 +712,7 @@ export class Body {
         break;
       }
       await this.dig(at);
-      await wait(["gravel", "sand", "red_sand"].includes(this.block(at.offset(0, 1, 0)).name) ? 600 : TICK);
+      await wait(LOOSE.includes(this.block(at.offset(0, 1, 0)).name) ? 600 : TICK);
     }
     if (this.isSolid(at)) {
       throw new Setback(`the block at ${at} stays closed`);
@@ -726,8 +737,12 @@ export class Body {
     for (const at of [...headroom, to.offset(0, 1, 0), to]) {
       await this.open(at);
     }
-    const landing = dy === -1 ? this.#landingBelow(to) : undefined;
     const floor = to.offset(0, -1, 0);
+    if (LOOSE.includes(this.block(floor).name)) {
+      // Over a cave it falls now, and not when the player stands on it.
+      await wait(400);
+    }
+    const landing = dy === -1 ? this.#landingBelow(to) : undefined;
     const hasFloor = landing !== undefined || this.isSolid(floor);
     if (!hasFloor) {
       if (dy === -1 && !neighbours(floor).some((next) => this.isSolid(next))) {

@@ -627,6 +627,10 @@ export class Player {
   async #getTo(target: Vec3): Promise<void> {
     const body = this.#body;
     for (let left = 40; left > 0; left -= 1) {
+      if (target.equals(body.feet().offset(0, -1, 0))) {
+        // Nobody digs out the floor under their own feet.
+        await this.#digOn(body.feet().plus(HEADINGS[this.#heading]!));
+      }
       if (eyes(this.bot).distanceTo(target.offset(0.5, 0.5, 0.5)) <= REACH && sees(this.bot, target)) {
         return;
       }
