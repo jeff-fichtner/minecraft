@@ -70,6 +70,8 @@ const SMELT_SPARE_SECONDS = 15;
 /** After so many failures without getting away from a place the player moves aside, and climbs every second time. */
 const STUCK_FAILURES = 3;
 const STUCK_DISTANCE = 2;
+/** So many steps that change nothing, though none of them failed. */
+const IDLE_STEPS = 30;
 const CLIMB = 8;
 const AFTER_CLICKS = 400;
 
@@ -107,6 +109,9 @@ export class Player {
   /** Where the player failed last, and how often since it came there. */
   #stuckAt = new Vec3(0, 0, 0);
   #stuck = 0;
+  /** Where it was and what it carried at its last step, and how many steps ago that was already so. */
+  #before = "";
+  #idleSteps = 0;
   readonly #isOver: () => boolean;
 
   /** Once `isOver` says so, the player stops at the next thing it does. */
@@ -309,7 +314,19 @@ export class Player {
     }
   }
 
+  /** Something that goes on and on without an effect is a failure like any other. */
+  #mindProgress(): void {
+    const now = [this.#body.feet(), ...this.bot.inventory.items().map(({ name, count }) => `${count} ${name}`)].join();
+    this.#idleSteps = now === this.#before ? this.#idleSteps + 1 : 0;
+    this.#before = now;
+    if (this.#idleSteps >= IDLE_STEPS) {
+      this.#idleSteps = 0;
+      throw new Setback("it gets nowhere");
+    }
+  }
+
   async #do(task: Exclude<Task, "done">): Promise<void> {
+    this.#mindProgress();
     const body = this.#body;
     const { carried } = body;
     switch (task) {
@@ -719,6 +736,7 @@ export class Player {
     const body = this.#body;
     const { y } = body.feet();
     const wanted = y > height ? -1 : y < height - tooDeep ? 1 : 0;
+    this.#mindProgress();
     await body.lookOut();
     await body.tidy();
     this.#steps += 1;

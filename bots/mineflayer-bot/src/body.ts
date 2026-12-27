@@ -395,7 +395,9 @@ export class Body {
     const middle = side.offset(0.5, 1.62, 0.5);
     await bot.lookAt(middle, true);
     bot.setControlState("forward", true);
-    for (let left = 15; left > 0 && Math.hypot(bot.entity.position.x - middle.x, bot.entity.position.z - middle.z) > 0.3; left -= 1) {
+    // Any further from the middle it would still stand on the edge of a block beside it.
+    const isOff = () => Math.max(Math.abs(bot.entity.position.x - middle.x), Math.abs(bot.entity.position.z - middle.z)) < 0.2;
+    for (let left = 15; left > 0 && !isOff(); left -= 1) {
       await wait(TICK);
     }
     bot.clearControlStates();
@@ -747,6 +749,9 @@ export class Body {
       await wait(TICK);
     }
     this.#healthBefore = this.bot.health;
+    if (this.feet().y >= way.edge.y) {
+      await this.dig(this.feet().offset(0, -1, 0));
+    }
   }
 
   async walkNear(at: Vec3, near: number, seconds: number): Promise<void> {
