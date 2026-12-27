@@ -57,6 +57,10 @@ export class Memory {
   frame: Frame | undefined;
   /** Whether the frame is a portal by now. */
   isLit = false;
+  /** Whether it has looked for food for the way in this life. */
+  hasProvided = false;
+  /** Whether it died in the night that isn't over yet. */
+  hasDiedTonight = false;
   /** The portal block the player came out of in the Nether. */
   gate: Vec3 | undefined;
   /** Where its things lie after a death, and how often it tried to get there. */

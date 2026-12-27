@@ -26,7 +26,7 @@ export const PLANKS = LOGS.map((log) => log.replace("_log", "_planks"));
 export const STONES = ["cobblestone", "cobbled_deepslate", "blackstone"];
 
 /** Wood for a table, the handles of every pickaxe down to the diamonds, a shield, and some fuel. */
-export const PLANKS_FOR_THE_TRIP = 48;
+export const PLANKS_FOR_THE_TRIP = 72;
 /** Stone pickaxes, a sword and a furnace, with some stone left to plug holes with. */
 export const STONE_FOR_THE_TOOLS = 28;
 const STONE_PICKAXES = 3;

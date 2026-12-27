@@ -79,6 +79,7 @@ about all the blocks nearby, those inside the rock too, so:
 - `src/needs.ts`: what is next.
 - `src/play.ts`: how each of those is done, up to the diamond pickaxe.
 - `src/portal.ts`: obsidian, the portal, and the Nether.
+- `src/swim.ts`: what the path planner has to be told about swimming.
 - `src/course.ts`, `src/ways.ts`: which way to dig on, and the way back.
 - `src/memory.ts`: what the player remembers of its world.
 - `src/body.ts`: walking, digging, placing, picking up, fighting and resting.

@@ -8,6 +8,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
 import { STONES } from "./needs.ts";
 import { aimsAt, eyes, isClearTo, neighbours, seenBlocks, seesEntity } from "./sight.ts";
+import { swimUp } from "./swim.ts";
 import { Ways } from "./ways.ts";
 
 const { Movements, pathfinder, goals: goalKinds } = pathfinding;
@@ -86,6 +87,7 @@ const FIRST_SLOT = 5;
 /** What the player keeps when its pockets fill up, and how many stacks of stone and dirt to fill holes with. */
 const KEPT = /pickaxe|sword|shield|bucket|iron|diamond|gold|coal|_log$|_planks$|stick|crafting_table|furnace|flint|obsidian|netherrack|^basalt|^blackstone|^soul_s/;
 const KEPT_FILLERS = 3;
+const BLOCKS_TO_STAND_ON = 64;
 const FREE_SLOTS = 4;
 /** The player goes up to these behind its shield, and holds it up between its blows. */
 const SHOOTERS = ["skeleton", "stray", "bogged", "parched", "pillager", "piglin"];
@@ -99,9 +101,9 @@ const LONGEST_RISE = 15_000;
 const BREAKS_FALL = ["vine", "water"];
 /** Blocks one falls without being hurt, and each one more costs a point of health. */
 const HARMLESS_FALL = 3;
-/** How far around it on top of a tree it looks for a way down, and how many of the places it tries to get to. */
+/** How far around it on top of a tree it looks for a way down, and for how many milliseconds. */
 const CROWN = 7;
-const MOST_EDGES = 12;
+const LONGEST_LOOK = 3000;
 /** The health that has to be left after a fall. */
 const LEFT_AFTER_FALL = 4;
 /** Milliseconds it takes at most to come down, along vines as well. */
@@ -156,6 +158,9 @@ export class Body {
         moves.blocksCantBreak.add(block.id);
       }
     }
+    // It takes only water itself for something to swim in, and not what grows in it.
+    FLUIDS.forEach((name) => moves.liquids.add(bot.registry.blocksByName[name]!.id));
+    swimUp(moves);
     moves.exclusionAreasStep = [(block) => this.#staysOutside && block.skyLight === 0 ? NO_WAY : 0];
     moves.allowParkour = false;
     // Counted from the feet down to the block it lands on.
@@ -316,7 +321,7 @@ export class Body {
       throw new Setback("died");
     }
     if (this.#hasToBreathe()) {
-      await this.#surface();
+      await this.surface();
     }
     if (!this.#isBusy) {
       await this.#digFree();
@@ -335,23 +340,29 @@ export class Body {
     }
   }
 
-  /** Whether its air runs out while there is only water between it and the open. */
-  #hasToBreathe(): boolean {
+  /** Whether its head is under water, with only water between it and the open. */
+  isUnderOpenWater(): boolean {
+    const isWater = (at: Vec3) => this.isFluid(at) && this.block(at).name !== "lava";
     let at = this.feet().offset(0, 1, 0);
-    if (this.bot.blockAt(at)?.name !== "water" || (this.bot.oxygenLevel ?? FULL_AIR) > LITTLE_AIR) {
+    if (!isWater(at)) {
       return false;
     }
-    while (this.block(at).name === "water") {
+    while (isWater(at)) {
       at = at.offset(0, 1, 0);
     }
     return !this.isSolid(at);
   }
 
-  async #surface(): Promise<void> {
+  /** Whether its air runs out where it can come up for more. */
+  #hasToBreathe(): boolean {
+    return (this.bot.oxygenLevel ?? FULL_AIR) <= LITTLE_AIR && this.isUnderOpenWater();
+  }
+
+  async surface(): Promise<void> {
     const { bot } = this;
     this.note("comes up for air", { at: String(this.feet()), health: bot.health });
     bot.setControlState("jump", true);
-    for (let left = LONGEST_RISE / TICK; left > 0 && !this.#isDead && bot.oxygenLevel < FULL_AIR; left -= 1) {
+    for (let left = LONGEST_RISE / TICK; left > 0 && !this.#isDead && (bot.oxygenLevel < FULL_AIR || this.isUnderOpenWater()); left -= 1) {
       await wait(TICK);
     }
     bot.setControlState("jump", false);
@@ -699,13 +710,13 @@ export class Body {
     return /_(leaves|log)$/.test(this.block(this.feet().offset(0, -1, 0)).name);
   }
 
-  /** How much it hurts to go down from here in this column, or nothing when it leads nowhere. Vines and water break a fall. */
+  /** How much it hurts to go down from here in this column, or nothing when it isn't deep. Vines and water break a fall. */
   #hurtOfFall(from: Vec3): number | undefined {
     let fallen = 0;
     for (let at = from; ; at = at.offset(0, -1, 0)) {
       const block = this.bot.blockAt(at, false);
       if (block === null || block.name === "lava") {
-        return undefined;
+        return Infinity;
       }
       if (block.boundingBox === "block") {
         return from.y - at.y <= SAFE_DROP ? undefined : Math.max(0, fallen - 1 - HARMLESS_FALL);
@@ -734,24 +745,53 @@ export class Body {
         }
       }
     }
+    const until = Date.now() + LONGEST_LOOK;
     const way = ways.toSorted((one, other) => one.hurt - other.hurt || one.edge.distanceTo(feet) - other.edge.distanceTo(feet))
-      .slice(0, MOST_EDGES).find(({ edge }) => edge.equals(feet) || this.seesPath(edge, 0));
+      .find(({ edge }) => edge.equals(feet) || (Date.now() < until && this.seesPath(edge, 0)));
     if (way === undefined) {
-      // Through the leaves or down the trunk it may come to where there is one.
-      return this.dig(feet.offset(0, -1, 0));
+      return this.#digDownTree();
     }
     this.note("gets down from the tree", { at: String(way.edge), hurt: way.hurt });
     if (!way.edge.equals(feet)) {
-      await this.walkNear(way.edge, 0, 10);
+      try {
+        await this.walkNear(way.edge, 0, 10);
+      } catch (error) {
+        if (!(error instanceof Setback) || this.hasDied) {
+          throw error;
+        }
+        return this.#digDownTree();
+      }
     }
     await this.#getOutTo(way.into);
-    for (let left = LONGEST_FALL / TICK; left > 0 && !this.#isDead && !this.bot.entity.onGround; left -= 1) {
+    await this.#fallDown(way.into);
+    if (!this.#isDead && this.feet().y >= way.edge.y) {
+      await this.#digDownTree();
+    }
+  }
+
+  /** Through the leaves or down the trunk it may come to where a way leads down. */
+  async #digDownTree(): Promise<void> {
+    const feet = this.feet();
+    const hurt = this.#hurtOfFall(feet.offset(0, -2, 0));
+    if (hurt !== undefined && hurt + 1 >= this.bot.health - LEFT_AFTER_FALL) {
+      throw new Setback(`a deep drop below ${feet}`);
+    }
+    await this.dig(feet.offset(0, -1, 0));
+    await this.#fallDown(feet);
+  }
+
+  /** Keeps to the middle of a column until it stands on something, for only there the vines hold it. */
+  async #fallDown(column: Vec3): Promise<void> {
+    const { bot } = this;
+    const off = () => Math.hypot(bot.entity.position.x - column.x - 0.5, bot.entity.position.z - column.z - 0.5);
+    await wait(2 * TICK);
+    for (let left = LONGEST_FALL / TICK; left > 0 && !this.#isDead && !bot.entity.onGround; left -= 1) {
+      await bot.lookAt(new Vec3(column.x + 0.5, eyes(bot).y, column.z + 0.5), true);
+      bot.setControlState("forward", off() > 0.15);
       await wait(TICK);
     }
-    this.#healthBefore = this.bot.health;
-    if (this.feet().y >= way.edge.y) {
-      await this.dig(this.feet().offset(0, -1, 0));
-    }
+    bot.clearControlStates();
+    this.#healthBefore = bot.health;
   }
 
   async walkNear(at: Vec3, near: number, seconds: number): Promise<void> {
@@ -856,6 +896,10 @@ export class Body {
       }
     }
     if (!await this.#digUndisturbed(block)) {
+      if (this.#hasToBreathe()) {
+        // Afloat it digs so slowly that its air would run out again each time.
+        throw new Setback(`no air to dig ${block.name}`);
+      }
       await this.dig(at);
     }
   }
@@ -1089,11 +1133,15 @@ export class Body {
     }
   }
 
-  /** Walls itself in, so that it can't fall and nothing can shoot it, and puts a block under its feet. */
+  /**
+   * Walls itself in, so that it can't fall and nothing can shoot it, and puts a block under its feet. The last blocks it keeps
+   * for under its feet.
+   */
   async rise(): Promise<void> {
     const { bot } = this;
     const feet = this.feet();
-    const walls = HEADINGS.flatMap((side) => [-1, 0, 1].map((up) => feet.plus(side).offset(0, up, 0)));
+    const blocks = FILLERS.reduce((sum, name) => sum + this.carried(name), 0);
+    const walls = blocks <= BLOCKS_TO_STAND_ON ? [] : HEADINGS.flatMap((side) => [-1, 0, 1].map((up) => feet.plus(side).offset(0, up, 0)));
     for (let left = 3 * walls.length; left > 0; left -= 1) {
       const gap = walls.find((at) => !this.isSolid(at) && this.block(at).name !== "nether_portal");
       if (gap === undefined) {

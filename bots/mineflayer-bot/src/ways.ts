@@ -64,6 +64,11 @@ export class Ways {
     return way?.at(-1)?.equals(to) === true ? way : undefined;
   }
 
+  /** How many places it knows. */
+  get size(): number {
+    return this.#places.size;
+  }
+
   /** Where to get onto the ways that lead to a place, for somebody who isn't on them. */
   entranceTo(place: Vec3, from: Vec3): Vec3 | undefined {
     const end = this.nearest(place);

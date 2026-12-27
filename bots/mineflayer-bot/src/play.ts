@@ -70,8 +70,8 @@ const SMELT_SPARE_SECONDS = 15;
 /** After so many failures without getting away from a place the player moves aside, and climbs every second time. */
 const STUCK_FAILURES = 3;
 const STUCK_DISTANCE = 2;
-/** So many steps that change nothing, though none of them failed. */
-const IDLE_STEPS = 30;
+/** So many steps without a new place or anything else in its pockets, though none of them failed. More than MOST_OLD_STEPS. */
+const IDLE_STEPS = 80;
 const CLIMB = 8;
 const AFTER_CLICKS = 400;
 
@@ -99,8 +99,6 @@ export class Player {
   /** Until when it looks for food, while it does, and before when it doesn't start again. */
   #huntsUntil: number | undefined;
   #huntsAgainAt = 0;
-  #hasProvided = false;
-  #hasDiedTonight = false;
   #steps = 0;
 
   #task: Task | undefined;
@@ -109,7 +107,7 @@ export class Player {
   /** Where the player failed last, and how often since it came there. */
   #stuckAt = new Vec3(0, 0, 0);
   #stuck = 0;
-  /** Where it was and what it carried at its last step, and how many steps ago that was already so. */
+  /** What it knew and carried at its last step, and how many steps ago that was already so. */
   #before = "";
   #idleSteps = 0;
   readonly #isOver: () => boolean;
@@ -187,8 +185,8 @@ export class Player {
       return;
     }
     const isWorthIt = this.#hasValuables && !death.isBurnt;
-    this.#hasProvided = false;
-    this.#hasDiedTonight = !this.bot.time.isDay;
+    this.#known.hasProvided = false;
+    this.#known.hasDiedTonight = !this.bot.time.isDay;
     this.#note("died", { at: String(death.at), dimension: death.dimension, isWorthIt });
     if (isWorthIt) {
       this.#known.lost = { at: death.at, dimension: death.dimension, tries: 0 };
@@ -224,17 +222,13 @@ export class Player {
   async #goToLost(lost: Lost): Promise<void> {
     const body = this.#body;
     if (lost.dimension !== this.bot.game.dimension) {
-      return lost.dimension === "the_nether" ? this.#portal.enter() : this.#portal.leave();
+      return lost.dimension === "the_nether" ? this.#enterNether() : this.#portal.leave();
     }
     if (!this.#isBelowGround()) {
       await body.collectDirt(DIRT_FOR_THE_WAY);
     }
     await body.byHand(async () => {
-      const entrance = body.ways().entranceTo(lost.at, body.feet())!;
-      if (entrance.distanceTo(body.feet()) > 1) {
-        await this.#walkOverTo(entrance);
-        await this.#getOnto(entrance);
-      }
+      await this.#getOntoWayTo(lost.at);
       await body.goTo(body.ways().nearest(lost.at)!);
       // It may have fallen on from the last place it walked in.
       for (let left = DIGS_FOR_LOST; left > 0 && body.feet().distanceTo(lost.at) > 2 && !body.seesDropsAt(lost.at); left -= 1) {
@@ -250,6 +244,21 @@ export class Player {
     }
     this.#known.lost = undefined;
     this.#note("has its things back", { carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
+  }
+
+  async #enterNether(): Promise<void> {
+    // After a death it isn't on its ways any more.
+    await this.#body.byHand(() => this.#getOntoWayTo(this.#known.frame!.stand));
+    await this.#portal.enter();
+  }
+
+  /** Goes to where its known ways to a place begin, unless it is on them. */
+  async #getOntoWayTo(place: Vec3): Promise<void> {
+    const entrance = this.#body.ways().entranceTo(place, this.#body.feet());
+    if (entrance !== undefined && entrance.distanceTo(this.#body.feet()) > 1) {
+      await this.#walkOverTo(entrance);
+      await this.#getOnto(entrance);
+    }
   }
 
   /** To a place close by, through the ground where no way leads there. */
@@ -316,11 +325,13 @@ export class Player {
 
   /** Something that goes on and on without an effect is a failure like any other. */
   #mindProgress(): void {
-    const now = [this.#body.feet(), ...this.bot.inventory.items().map(({ name, count }) => `${count} ${name}`)].join();
+    const now = [this.#task, this.#body.ways().size, ...this.bot.inventory.items().map(({ name, count }) => `${count} ${name}`)].join();
     this.#idleSteps = now === this.#before ? this.#idleSteps + 1 : 0;
     this.#before = now;
     if (this.#idleSteps >= IDLE_STEPS) {
       this.#idleSteps = 0;
+      this.#known.blocked.length = 0;
+      this.#turn();
       throw new Setback("it gets nowhere");
     }
   }
@@ -361,7 +372,7 @@ export class Player {
       case "portal":
         return this.#portal.build();
       case "into the Nether":
-        return this.#portal.enter();
+        return this.#enterNether();
       case "look around the Nether":
         return this.#portal.lookAround();
       case "out of the Nether":
@@ -371,8 +382,8 @@ export class Player {
 
   /** Whether it would walk about above ground in the dark, with things on it that it would be a pity to lose, or in a night it died in. */
   #isOutAtNight(task: Task): boolean {
-    this.#hasDiedTonight &&= !this.bot.time.isDay;
-    return this.bot.game.dimension === "overworld" && !this.bot.time.isDay && (this.#hasValuables || this.#hasDiedTonight) && this.#body.isOutside() && !this.#body.isWet()
+    this.#known.hasDiedTonight &&= !this.bot.time.isDay;
+    return this.bot.game.dimension === "overworld" && !this.bot.time.isDay && (this.#hasValuables || this.#known.hasDiedTonight) && this.#body.isOutside() && !this.#body.isWet()
       && (SURFACE_TASKS.includes(task) || this.#wantsToHunt());
   }
 
@@ -391,8 +402,8 @@ export class Player {
       this.#huntsUntil = now + HUNT_MINUTES * 60_000;
       this.#note("needs food", { health: this.bot.health, food: this.bot.food });
     }
-    if (this.#huntsUntil === undefined && this.#task === "stone" && !this.#hasProvided && !this.#isBelowGround()) {
-      this.#hasProvided = true;
+    if (this.#huntsUntil === undefined && this.#task === "stone" && !this.#known.hasProvided && !this.#isBelowGround()) {
+      this.#known.hasProvided = true;
       this.#huntsUntil = now + PROVISION_MINUTES * 60_000;
       this.#note("looks for food for the way", { meat: this.#meat() });
     }
@@ -486,7 +497,7 @@ export class Player {
     this.#turn();
     const { x, z } = HEADINGS[this.#heading]!;
     try {
-      if (this.#body.isOnTree()) {
+      if (this.#body.isOnTree() && this.#stuck <= 2 * STUCK_FAILURES) {
         return await this.#body.getDown();
       }
       await (isUp ? this.#body.climb(x, z) : this.#body.tunnel(x, z, 0));
@@ -605,6 +616,10 @@ export class Player {
 
   /** Walks on to where there is something new to see. Where no way leads on it climbs, or digs down from a ledge. */
   async #explore(): Promise<void> {
+    if (this.#body.isUnderOpenWater()) {
+      // From the bottom no way leads through the plants.
+      await this.#body.surface();
+    }
     const { x, z } = this.bot.entity.position;
     this.#turnFromTheSea();
     const ahead = HEADINGS[this.#heading]!.scaled(LOOK_AHEAD);

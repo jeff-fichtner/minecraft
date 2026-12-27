@@ -7,13 +7,13 @@ const carrying = (items: Record<string, number>, standing: Partial<Standing> = {
 
 test("an empty inventory starts with wood", () => {
   assert.equal(carrying({}), "wood");
-  assert.equal(carrying({ oak_log: 6 }), "wood");
+  assert.equal(carrying({ oak_log: 17 }), "wood");
 });
 
 test("enough wood of any kind becomes a wooden pickaxe", () => {
-  assert.equal(carrying({ oak_log: 12 }), "wooden pickaxe");
-  assert.equal(carrying({ oak_log: 8, birch_planks: 16 }), "wooden pickaxe");
-  assert.equal(carrying({ spruce_log: 11, crafting_table: 1 }), "wooden pickaxe");
+  assert.equal(carrying({ oak_log: 18 }), "wooden pickaxe");
+  assert.equal(carrying({ oak_log: 14, birch_planks: 16 }), "wooden pickaxe");
+  assert.equal(carrying({ spruce_log: 17, crafting_table: 1 }), "wooden pickaxe");
 });
 
 test("a wooden pickaxe leads to stone, and stone to stone tools", () => {
