@@ -737,8 +737,12 @@ export class Body {
     return Math.abs(at.x + 0.5 - x) < 0.5 + HALF_WIDTH && Math.abs(at.z + 0.5 - z) < 0.5 + HALF_WIDTH && at.y < y + 1.8 && at.y + 1 > y;
   }
 
+  canBuild(): boolean {
+    return FILLERS.some((name) => this.carried(name) > 0);
+  }
+
   async fill(at: Vec3): Promise<void> {
-    if (!this.#isBusy && !FILLERS.some((name) => this.carried(name) > 0)) {
+    if (!this.#isBusy && !this.canBuild()) {
       await this.collectDirt(4);
     }
     await this.place(at, FILLERS);

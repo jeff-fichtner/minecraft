@@ -330,6 +330,18 @@ export class Player {
 
   /** Goes back up to where it came into the world, by the way it knows, or by a new staircase when it knows none. */
   async #goHome(): Promise<void> {
+    try {
+      await this.#goUp();
+    } catch (error) {
+      if (!(error instanceof Setback) || this.#body.canBuild() || this.#body.hasDied || error.message === "died") {
+        throw error;
+      }
+      // Without a single block there is only walking.
+      await this.#explore();
+    }
+  }
+
+  async #goUp(): Promise<void> {
     const body = this.#body;
     const home = this.#known.home!;
     const start = body.ways().nearest(body.feet());
