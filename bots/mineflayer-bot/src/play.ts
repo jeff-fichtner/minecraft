@@ -466,7 +466,7 @@ export class Player {
     this.#turn();
     const { x, z } = HEADINGS[this.#heading]!;
     try {
-      if (this.#body.isOnLeaves()) {
+      if (this.#body.isOnTree()) {
         return await this.#body.getDown();
       }
       await (isUp ? this.#body.climb(x, z) : this.#body.tunnel(x, z, 0));
@@ -720,6 +720,9 @@ export class Player {
     }
     if (body.isWet()) {
       return this.#explore();
+    }
+    if (body.isOnTree()) {
+      return body.getDown();
     }
     await body.eatIfNeeded();
     if (this.bot.health <= WEAK && this.bot.food >= 18) {

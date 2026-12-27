@@ -693,9 +693,8 @@ export class Body {
     throw new Setback(`not there after ${seconds} seconds`);
   }
 
-  /** Whether it stands on top of a tree. */
-  isOnLeaves(): boolean {
-    return this.block(this.feet().offset(0, -1, 0)).name.endsWith("_leaves");
+  isOnTree(): boolean {
+    return /_(leaves|log)$/.test(this.block(this.feet().offset(0, -1, 0)).name);
   }
 
   /** How much it hurts to go down from here in this column, or nothing when it leads nowhere. Vines and water break a fall. */
@@ -736,7 +735,7 @@ export class Body {
     const way = ways.toSorted((one, other) => one.hurt - other.hurt || one.edge.distanceTo(feet) - other.edge.distanceTo(feet))
       .slice(0, MOST_EDGES).find(({ edge }) => edge.equals(feet) || this.seesPath(edge, 0));
     if (way === undefined) {
-      // Through the leaves it may come to where there is one.
+      // Through the leaves or down the trunk it may come to where there is one.
       return this.dig(feet.offset(0, -1, 0));
     }
     this.note("gets down from the tree", { at: String(way.edge), hurt: way.hurt });
