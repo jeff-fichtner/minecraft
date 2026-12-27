@@ -4,7 +4,7 @@ import { Body, DeadEnd, HEADINGS, MEATS, Over, REACH, Setback, type Note, WEAK }
 import { chooseCourse } from "./course.ts";
 import type { Memory } from "./memory.ts";
 import {
-  canSaw, DIAMONDS, gearToMake, ironWanted, LOGS, missingGear, nextTask, OBSIDIAN, ORES, PLANKS, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task,
+  canSaw, DIAMONDS, gearToMake, hasNetherRock, ironWanted, LOGS, missingGear, nextTask, OBSIDIAN, ORES, PLANKS, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task,
 } from "./needs.ts";
 import { Portal } from "./portal.ts";
 import { eyes, isClearTo, seenBlocks, sees, seesEntity } from "./sight.ts";
@@ -147,7 +147,7 @@ export class Player {
       "obsidian": carried("obsidian") >= OBSIDIAN,
       "portal": this.#portal.isBuilt,
       "Nether": isInNether,
-      "back": reached.has("Nether") && !isInNether && carried("netherrack") > 0,
+      "back": reached.has("Nether") && !isInNether && hasNetherRock(carried),
     };
     for (const [step, isReached] of Object.entries(steps)) {
       if (isReached && !reached.has(step)) {

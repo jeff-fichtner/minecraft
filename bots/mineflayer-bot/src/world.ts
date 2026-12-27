@@ -2,6 +2,7 @@ import { createBot, type Bot } from "mineflayer";
 import type { Registry } from "prismarine-registry";
 import { GameServer } from "../../../server/game-server.mts";
 import { setting } from "./settings.ts";
+import { NETHER_ROCK } from "./needs.ts";
 
 export const NAME = "Claude";
 /** Together with what Java needs beside its heap and with this program, this stays under TAKES. */
@@ -48,4 +49,15 @@ export async function joinWorld(port: number): Promise<Bot> {
     throw error;
   }
   return bot;
+}
+
+/** Whether the server says that the player has been to the Nether and is back with a piece of it. */
+export async function isBackFromTheNether(server: GameServer): Promise<boolean> {
+  const isThere = `execute in minecraft:overworld if entity @a[name=${NAME},distance=0..,advancements={minecraft:story/enter_the_nether=true}]`;
+  for (const rock of NETHER_ROCK) {
+    if (/Test passed/.test(await server.command(`${isThere} if items entity ${NAME} container.* ${rock}`))) {
+      return true;
+    }
+  }
+  return false;
 }

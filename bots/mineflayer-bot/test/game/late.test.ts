@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { Bot } from "mineflayer";
 import { Memory } from "../../src/memory.ts";
 import { Player } from "../../src/play.ts";
-import { joinWorld, NAME, startWorld } from "../../src/world.ts";
+import { isBackFromTheNether, joinWorld, NAME, startWorld } from "../../src/world.ts";
 import type { GameServer } from "../../../../server/game-server.mts";
 
 const MINUTES = 60_000;
@@ -54,8 +54,7 @@ const prepare = async (server: GameServer) => {
 const isTrue = async (server: GameServer, command: string) => /Test passed/.test(await server.command(command));
 
 test("from lava and water to a portal, the Nether and back", async () => {
-  await playOn(12, prepare, (server) =>
-    isTrue(server, `execute in minecraft:overworld if entity @a[name=${NAME},distance=0..,advancements={minecraft:story/enter_the_nether=true}] if items entity ${NAME} container.* netherrack`));
+  await playOn(12, prepare, isBackFromTheNether);
 });
 
 /** So far down its own staircase the player dies. */

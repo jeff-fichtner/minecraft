@@ -3,7 +3,7 @@ import type { Bot } from "mineflayer";
 import { Vec3 } from "vec3";
 import { type Body, CENTRED, DeadEnd, HEADINGS, type Note, Setback } from "./body.ts";
 import type { Frame, Memory, Mould, Rim, Seen } from "./memory.ts";
-import { NETHER_PROOF } from "./needs.ts";
+import { hasNetherRock, NETHER_ROCK } from "./needs.ts";
 import { isClearTo, seenBlocks, seesEntity } from "./sight.ts";
 
 const DOWN = new Vec3(0, -1, 0);
@@ -21,7 +21,7 @@ const HEIGHT = 3;
 const TRIES = 4;
 /** A portal takes a player who stands in it for 4 seconds. */
 const PORTAL_SECONDS = 12;
-const NETHER_GROUND = ["netherrack", "crimson_nylium", "warped_nylium"];
+const NETHER_GROUND = [...NETHER_ROCK, "crimson_nylium", "warped_nylium"];
 
 /** The blocks that have to be obsidian, in the order they are placed, by where the player stands for each. */
 function frameBlocks({ inside, along }: Frame): { from: Vec3; at: Vec3 }[] {
@@ -440,13 +440,14 @@ export class Portal {
     const mobs = Object.values(bot.entities).filter((entity) => entity !== bot.entity && ["mob", "hostile", "passive", "animal"].includes(entity.type) && seesEntity(bot, entity));
     this.#note("looks around the Nether", { at: String(outside), mobs: mobs.map(({ name }) => name).join(", ") });
     const isPart = (at: Vec3) => at.distanceTo(this.#known.gate!) < 1.5 || at.equals(outside.plus(DOWN));
-    for (const at of seenBlocks(bot, NETHER_GROUND, 5, 30).filter((one) => body.canReach(one) && !isPart(one)).slice(0, TRIES)) {
+    // From above first: below the ground there may be lava.
+    for (const at of seenBlocks(bot, NETHER_GROUND, 5, 30).filter((one) => body.canReach(one) && !isPart(one)).sort((one, other) => other.y - one.y).slice(0, TRIES)) {
       try {
         await body.open(at);
         await wait(300);
-        await body.pickUp([NETHER_PROOF], 5, at);
-        if (body.carried(NETHER_PROOF) > 0) {
-          this.#note("has netherrack");
+        await body.pickUp(NETHER_ROCK, 5, at);
+        if (hasNetherRock(body.carried)) {
+          this.#note("has a piece of the Nether");
           return;
         }
       } catch (error) {
@@ -457,10 +458,15 @@ export class Portal {
     }
     const further = seenBlocks(bot, NETHER_GROUND, 16, 10).find((at) => !body.canReach(at));
     if (further === undefined) {
-      // Under other ground there is netherrack too.
+      // Under whatever else grows there it is rock.
       return body.tunnelToOneOf(HEADINGS, -1);
     }
-    await body.walkNear(further, 2, 15);
+    if (body.seesPath(further, 2)) {
+      return body.walkNear(further, 2, 15);
+    }
+    const from = body.feet();
+    const sides = HEADINGS.toSorted((one, other) => from.plus(one).distanceTo(further) - from.plus(other).distanceTo(further));
+    await body.tunnelToOneOf(sides, further.y > from.y + 2 ? 1 : 0);
   }
 
   async #stepOut(gate: Vec3): Promise<void> {

@@ -37,7 +37,7 @@ export const OBSIDIAN = 10;
 /** Iron smelted at a time for the gear, so that the first pieces are worn while the rest is looked for. */
 const IRON_AT_A_TIME = 16;
 /** What the player brings along from the Nether. */
-export const NETHER_PROOF = "netherrack";
+export const NETHER_ROCK = ["netherrack", "basalt", "blackstone", "soul_sand", "soul_soil"];
 
 /** The iron things to make after the pickaxe, the most useful first, with the ingots each takes. */
 export const GEAR: { name: string; iron: number; count?: number; needs?: string }[] = [
@@ -142,6 +142,8 @@ function untilIronPickaxe(carried: Carried): Task {
   return planksIn(carried) + (hasTable ? TABLE : 0) >= PLANKS_FOR_THE_TRIP && affords(carried, forTheTrip) ? "wooden pickaxe" : "wood";
 }
 
+export const hasNetherRock = (carried: Carried) => NETHER_ROCK.some((name) => carried(name) > 0);
+
 function smeltOrWood(carried: Carried): Task {
   const forFire = carried("coal") > 0 ? [] : [FUEL];
   const forFurnace = carried("furnace") > 0 ? [] : forTable(carried);
@@ -167,7 +169,7 @@ const PICKAXES = ["wooden_pickaxe", "stone_pickaxe", "iron_pickaxe", "diamond_pi
  * own.
  */
 export function nextTask({ carried, isInNether, wasInNether, hasPortal, obsidianPlaced }: Standing): Task {
-  const hasProof = carried(NETHER_PROOF) > 0;
+  const hasProof = hasNetherRock(carried);
   // Without a pickaxe there is nothing to take along from there.
   const canGetProof = PICKAXES.some((name) => carried(name) > 0);
   if (isInNether) {

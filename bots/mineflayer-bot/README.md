@@ -41,7 +41,7 @@ question is asked again.
 4. **Obsidian**: it goes to lava it has seen, and stands above it at its edge. In the wall of its tunnel it digs a niche with a hole
    in the floor. One bucket of lava goes into the hole and water over it, which makes one obsidian: ten times.
 5. **Portal**: a frame without corners, in the rock beside the tunnel, lit with flint and steel.
-6. **Nether**: it steps out of the portal, notes which mobs it sees, takes a piece of netherrack, and goes back through.
+6. **Nether**: it steps out of the portal, notes which mobs it sees, takes a piece of its rock, and goes back through.
 
 Below ground it digs its own tunnels. Water, lava and deep drops are closed off and remembered, and the next tunnel is laid
 around them (`src/course.ts`), or below or above when they are on all sides. It remembers the ways it has gone (`src/ways.ts`),
@@ -64,8 +64,8 @@ about all the blocks nearby, those inside the rock too, so:
   but leaves and places nothing. Tunnels go straight on, or to ore it has seen.
 - **It stops before water, lava or a drop that is behind the block it just opened**, as a player who looks into the hole does.
 - **Lava it dips up is lava it sees**, or lies under lava that flows, where it dips on the off chance as a player would.
-- **It has been to the Nether and back when the server finds it** in the overworld again, with netherrack
-  and with the advancement for entering the Nether.
+- **It has been to the Nether and back when the server finds it** in the overworld again, with a piece of the Nether's rock or
+  soil and with the advancement for entering the Nether.
 
 ## Files
 

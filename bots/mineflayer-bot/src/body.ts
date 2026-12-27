@@ -77,7 +77,7 @@ const ARMOUR = { iron_helmet: "head", iron_chestplate: "torso", iron_leggings: "
 const ARMOUR_SLOTS = { "head": 5, "torso": 6, "legs": 7, "feet": 8, "off-hand": 45 } as const;
 const FIRST_SLOT = 5;
 /** What the player keeps when its pockets fill up, and how many stacks of stone and dirt to fill holes with. */
-const KEPT = /pickaxe|sword|shield|bucket|iron|diamond|gold|coal|_log$|_planks$|stick|crafting_table|furnace|flint|obsidian|netherrack/;
+const KEPT = /pickaxe|sword|shield|bucket|iron|diamond|gold|coal|_log$|_planks$|stick|crafting_table|furnace|flint|obsidian|netherrack|^basalt|^blackstone|^soul_s/;
 const KEPT_FILLERS = 3;
 const FREE_SLOTS = 4;
 /** The player goes up to these behind its shield, and holds it up between its blows. */
@@ -523,7 +523,7 @@ export class Body {
       next = Math.min(next + LEG, way.length - 1);
       const at = way[next]!;
       const near = next === way.length - 1 ? 0 : 1;
-      if (this.#seesPath(at, near)) {
+      if (this.seesPath(at, near)) {
         await this.walkNear(at, near, 20);
         continue;
       }
@@ -537,7 +537,7 @@ export class Body {
   }
 
   /** Whether the path planner has a whole path there: without one it walks off to wherever may be nearer. */
-  #seesPath(at: Vec3, near: number): boolean {
+  seesPath(at: Vec3, near: number): boolean {
     const { pathfinder: planner } = this.bot;
     planner.tickTimeout = THINKS_HARD;
     return planner.getPathTo(planner.movements, new goalKinds.GoalNear(at.x, at.y, at.z, near)).status === "success";

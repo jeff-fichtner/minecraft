@@ -92,6 +92,7 @@ test("through the portal, out of it, and back with something from there", () => 
   assert.equal(carrying(READY, { hasPortal: true }), "into the Nether");
   assert.equal(carrying(READY, { hasPortal: true, isInNether: true }), "look around the Nether");
   assert.equal(carrying({ netherrack: 1 }, { hasPortal: true, isInNether: true }), "out of the Nether");
+  assert.equal(carrying({ soul_soil: 1 }, { hasPortal: true, isInNether: true }), "out of the Nether");
   assert.equal(carrying({ netherrack: 1 }, { hasPortal: true, wasInNether: true }), "done");
   assert.equal(carrying({ netherrack: 1 }, { hasPortal: true }), "into the Nether", "netherrack from a ruined portal");
 });
