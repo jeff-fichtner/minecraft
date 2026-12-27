@@ -96,6 +96,16 @@ const FULL_AIR = 20;
 const LITTLE_AIR = 6;
 /** Milliseconds it takes at most to come up and breathe in. */
 const LONGEST_RISE = 15_000;
+const BREAKS_FALL = ["vine", "water"];
+/** Blocks one falls without being hurt, and each one more costs a point of health. */
+const HARMLESS_FALL = 3;
+/** How far around it on top of a tree it looks for a way down, and how many of the places it tries to get to. */
+const CROWN = 7;
+const MOST_EDGES = 12;
+/** The health that has to be left after a fall. */
+const LEFT_AFTER_FALL = 4;
+/** Milliseconds it takes at most to come down, along vines as well. */
+const LONGEST_FALL = 15_000;
 /** What the sea looks like from above. */
 const SEA = ["water", "ice", "packed_ice", "kelp", "seagrass", "tall_seagrass"];
 /** How much higher or lower the land may be a little further on. */
@@ -382,9 +392,10 @@ export class Body {
   /** Out of the block it is in, to a side where there is room. */
   async #getOutTo(side: Vec3): Promise<void> {
     const { bot } = this;
-    await bot.lookAt(side.offset(0.5, 1.62, 0.5), true);
+    const middle = side.offset(0.5, 1.62, 0.5);
+    await bot.lookAt(middle, true);
     bot.setControlState("forward", true);
-    for (let left = 10; left > 0 && !this.feet().equals(side); left -= 1) {
+    for (let left = 15; left > 0 && Math.hypot(bot.entity.position.x - middle.x, bot.entity.position.z - middle.z) > 0.3; left -= 1) {
       await wait(TICK);
     }
     bot.clearControlStates();
@@ -680,6 +691,63 @@ export class Body {
       bot.pathfinder.tickTimeout = THINKS_HARD;
     }
     throw new Setback(`not there after ${seconds} seconds`);
+  }
+
+  /** Whether it stands on top of a tree. */
+  isOnLeaves(): boolean {
+    return this.block(this.feet().offset(0, -1, 0)).name.endsWith("_leaves");
+  }
+
+  /** How much it hurts to go down from here in this column, or nothing when it leads nowhere. Vines and water break a fall. */
+  #hurtOfFall(from: Vec3): number | undefined {
+    let fallen = 0;
+    for (let at = from; ; at = at.offset(0, -1, 0)) {
+      const block = this.bot.blockAt(at, false);
+      if (block === null || block.name === "lava") {
+        return undefined;
+      }
+      if (block.boundingBox === "block") {
+        return from.y - at.y <= SAFE_DROP ? undefined : Math.max(0, fallen - 1 - HARMLESS_FALL);
+      }
+      fallen = BREAKS_FALL.includes(block.name) ? 1 : fallen + 1;
+    }
+  }
+
+  /** Gets down from a tree where no way leads down, at the place around it where the fall hurts least. */
+  async getDown(): Promise<void> {
+    const feet = this.feet();
+    const ways: { edge: Vec3; into: Vec3; hurt: number }[] = [];
+    for (let x = -CROWN; x <= CROWN; x += 1) {
+      for (let z = -CROWN; z <= CROWN; z += 1) {
+        for (let y = -CROWN; y <= SAFE_DROP; y += 1) {
+          const edge = feet.offset(x, y, z);
+          if (!this.isSolid(edge.offset(0, -1, 0)) || this.isSolid(edge) || this.isSolid(edge.offset(0, 1, 0))) {
+            continue;
+          }
+          for (const into of HEADINGS.map((side) => edge.plus(side)).filter((at) => !this.isSolid(at) && !this.isSolid(at.offset(0, 1, 0)))) {
+            const hurt = this.#hurtOfFall(into);
+            if (hurt !== undefined && hurt < this.bot.health - LEFT_AFTER_FALL) {
+              ways.push({ edge, into, hurt });
+            }
+          }
+        }
+      }
+    }
+    const way = ways.toSorted((one, other) => one.hurt - other.hurt || one.edge.distanceTo(feet) - other.edge.distanceTo(feet))
+      .slice(0, MOST_EDGES).find(({ edge }) => edge.equals(feet) || this.seesPath(edge, 0));
+    if (way === undefined) {
+      // Through the leaves it may come to where there is one.
+      return this.dig(feet.offset(0, -1, 0));
+    }
+    this.note("gets down from the tree", { at: String(way.edge), hurt: way.hurt });
+    if (!way.edge.equals(feet)) {
+      await this.walkNear(way.edge, 0, 10);
+    }
+    await this.#getOutTo(way.into);
+    for (let left = LONGEST_FALL / TICK; left > 0 && !this.#isDead && !this.bot.entity.onGround; left -= 1) {
+      await wait(TICK);
+    }
+    this.#healthBefore = this.bot.health;
   }
 
   async walkNear(at: Vec3, near: number, seconds: number): Promise<void> {

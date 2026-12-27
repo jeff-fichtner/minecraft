@@ -466,6 +466,9 @@ export class Player {
     this.#turn();
     const { x, z } = HEADINGS[this.#heading]!;
     try {
+      if (this.#body.isOnLeaves()) {
+        return await this.#body.getDown();
+      }
       await (isUp ? this.#body.climb(x, z) : this.#body.tunnel(x, z, 0));
       this.#note("moved aside", { isUp });
     } catch (error) {
