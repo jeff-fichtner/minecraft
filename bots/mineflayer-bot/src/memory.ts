@@ -11,6 +11,8 @@ export interface Seen {
 export interface Rim {
   stand: Vec3;
   ahead: Vec3;
+  /** Whether the lava lies two blocks below the player instead of one. */
+  isDeep: boolean;
 }
 
 /**

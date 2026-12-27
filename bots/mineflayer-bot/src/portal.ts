@@ -120,7 +120,10 @@ export class Portal {
     this.#failures = 0;
   }
 
-  /** Goes to where the lava is one step ahead and one block down, so that none of it flows towards the player. */
+  /**
+   * Goes to where the lava is one step ahead and one block down, so that none of it flows towards the player. Two blocks down it
+   * is in reach as well, and there is no way further down where all below is lava.
+   */
   async #goToRim(place: Seen): Promise<Rim> {
     const body = this.#body;
     this.#note("goes to lava", { at: String(place.at), from: String(place.from) });
@@ -153,8 +156,17 @@ export class Portal {
     while (body.feet().y !== height) {
       const steps = Math.abs(body.feet().y - height);
       const isFar = Math.abs(wayTo().x) + Math.abs(wayTo().z) > steps + 2;
-      const { x, z } = isFar ? ahead() : back;
-      await body.tunnel(x, z, body.feet().y < height ? 1 : -1);
+      const side = isFar ? ahead() : back;
+      if (body.feet().y === height + 1) {
+        const next = body.feet().plus(side);
+        for (const at of [next.plus(UP), next, next.plus(DOWN)]) {
+          await body.open(at, true);
+        }
+        if (body.block(next.offset(0, -2, 0)).name === "lava") {
+          return { stand: body.feet(), ahead: side, isDeep: true };
+        }
+      }
+      await body.tunnel(side.x, side.z, body.feet().y < height ? 1 : -1);
     }
     for (let left = 2 * LAVA_SIGHT; left > 0; left -= 1) {
       const step = ahead();
@@ -162,7 +174,7 @@ export class Portal {
       await body.open(next.plus(UP), true);
       await body.open(next, true);
       if (body.block(next.plus(DOWN)).name === "lava") {
-        return { stand: body.feet(), ahead: step };
+        return { stand: body.feet(), ahead: step, isDeep: false };
       }
       await body.tunnel(step.x, step.z, 0);
     }
@@ -222,6 +234,12 @@ export class Portal {
       const next = rim.stand.plus(rim.ahead);
       await body.open(next.plus(UP), true);
       await body.open(next, true);
+      if (rim.isDeep) {
+        await body.open(next.plus(DOWN), true);
+        if (await this.#dipHere(rim)) {
+          return;
+        }
+      }
       if (!body.isSolid(next.plus(DOWN))) {
         await body.fill(next.plus(DOWN));
       }

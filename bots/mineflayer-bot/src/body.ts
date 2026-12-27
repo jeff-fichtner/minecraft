@@ -764,6 +764,11 @@ export class Body {
       if (dy === -1 && !neighbours(floor).some((next) => this.isSolid(next))) {
         throw new DeadEnd(`a deep drop at ${to}`, { name: "drop", at: to });
       }
+      if (dy === 1 && !neighbours(floor).some((next) => this.isSolid(next))) {
+        // In the open a step up needs a block below it to be placed on.
+        await this.fill(floor.offset(0, -1, 0));
+        await this.stepTo(from, false, CENTRED);
+      }
       await this.fill(floor);
     }
     await this.stepTo(landing ?? to, dy === 1, hasFloor ? undefined : CENTRED);
