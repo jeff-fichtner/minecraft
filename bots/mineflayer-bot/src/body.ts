@@ -65,6 +65,8 @@ const LEG = 10;
 /** Milliseconds the path planner thinks at a time, and when it found nothing in that. */
 const THINKS = 40;
 const THINKS_HARD = 1500;
+/** What the path planner takes for impassable. */
+const NO_WAY = 101;
 /** They open when a block is placed against them, and stay where they are until they are done. */
 const WORKSTATIONS = ["crafting_table", "furnace"];
 /** What is cheap to leave behind in a hole. */
@@ -110,6 +112,7 @@ export class Body {
   /** Where the player died and whether what it carried burnt there. The next thing it does is told. */
   #death: { at: Vec3; dimension: string; isBurnt: boolean } | undefined;
   #digsByHand = false;
+  #staysOutside = false;
   /** While it frees itself or picks up dirt to build with, it does nothing else. */
   #isBusy = false;
   /** Its health when it last looked out. */
@@ -129,6 +132,7 @@ export class Body {
         moves.blocksCantBreak.add(block.id);
       }
     }
+    moves.exclusionAreasStep = [(block) => this.#staysOutside && block.skyLight === 0 ? NO_WAY : 0];
     moves.allowParkour = false;
     // Counted from the feet down to the block it lands on.
     moves.maxDropDown = SAFE_DROP + 2;
@@ -565,8 +569,14 @@ export class Body {
     await this.walk(new goalKinds.GoalNear(at.x, at.y, at.z, near), seconds);
   }
 
+  /** Walks to somewhere above or below a place. Whoever sets out under the open sky doesn't walk down into a cave on the way. */
   async walkToColumn(x: number, z: number, near: number, seconds: number): Promise<void> {
-    await this.walk(new goalKinds.GoalNearXZ(x, z, near), seconds);
+    this.#staysOutside = (this.bot.blockAt(eyes(this.bot))?.skyLight ?? 0) > 0;
+    try {
+      await this.walk(new goalKinds.GoalNearXZ(x, z, near), seconds);
+    } finally {
+      this.#staysOutside = false;
+    }
   }
 
   /**
