@@ -90,6 +90,11 @@ const FREE_SLOTS = 4;
 const SHOOTERS = ["skeleton", "stray", "bogged", "parched", "pillager", "piglin"];
 /** They fall when what is below them is gone, as soon as something beside them changes. */
 const LOOSE = ["gravel", "sand", "red_sand"];
+/** Bubbles of air, two of them to one that is drawn, when it can breathe and when it has to come up. */
+const FULL_AIR = 20;
+const LITTLE_AIR = 6;
+/** Milliseconds it takes at most to come up and breathe in. */
+const LONGEST_RISE = 15_000;
 /** What the sea looks like from above. */
 const SEA = ["water", "ice", "packed_ice", "kelp", "seagrass", "tall_seagrass"];
 /** How much higher or lower the land may be a little further on. */
@@ -290,6 +295,9 @@ export class Body {
       await this.comeBack();
       throw new Setback("died");
     }
+    if (this.#hasToBreathe()) {
+      await this.#surface();
+    }
     if (!this.#isBusy) {
       await this.#digFree();
     }
@@ -305,6 +313,28 @@ export class Body {
       }
       throw new DeadEnd("the tunnel is flooded", { name: "flood", at: this.feet() });
     }
+  }
+
+  /** Whether its air runs out while there is only water between it and the open. */
+  #hasToBreathe(): boolean {
+    let at = this.feet().offset(0, 1, 0);
+    if (this.bot.blockAt(at)?.name !== "water" || (this.bot.oxygenLevel ?? FULL_AIR) > LITTLE_AIR) {
+      return false;
+    }
+    while (this.block(at).name === "water") {
+      at = at.offset(0, 1, 0);
+    }
+    return !this.isSolid(at);
+  }
+
+  async #surface(): Promise<void> {
+    const { bot } = this;
+    this.note("comes up for air", { at: String(this.feet()), health: bot.health });
+    bot.setControlState("jump", true);
+    for (let left = LONGEST_RISE / TICK; left > 0 && !this.#isDead && bot.oxygenLevel < FULL_AIR; left -= 1) {
+      await wait(TICK);
+    }
+    bot.setControlState("jump", false);
   }
 
   /** Whoever is buried by gravel or sand gets out from under it, or digs out what is around their head. */
@@ -443,9 +473,11 @@ export class Body {
 
   /** Digs itself in, closes the way in behind it, waits there and comes out again. */
   async shelterUntil(isOver: () => boolean): Promise<void> {
-    for (let left = COVER; left > 0; left -= 1) {
-      await this.tunnelToOneOf(HEADINGS, -1);
-    }
+    await this.byHand(async () => {
+      for (let left = COVER; left > 0; left -= 1) {
+        await this.tunnelToOneOf(HEADINGS, -1);
+      }
+    });
     const out = this.#trail.slice(-COVER).reverse();
     await this.#closeIn();
     while (!isOver()) {
@@ -453,12 +485,14 @@ export class Body {
       await this.eatIfNeeded();
       await wait(1000);
     }
-    for (const step of out) {
-      await this.open(this.feet().offset(0, 2, 0));
-      await this.open(step.offset(0, 1, 0));
-      await this.open(step);
-      await this.stepTo(step, true);
-    }
+    await this.byHand(async () => {
+      for (const step of out) {
+        await this.open(this.feet().offset(0, 2, 0));
+        await this.open(step.offset(0, 1, 0));
+        await this.open(step);
+        await this.stepTo(step, true);
+      }
+    });
   }
 
   /** Waits until it is alive again after a death. */
@@ -758,11 +792,11 @@ export class Body {
     }
   }
 
-  /** Digs a block, and says whether it got through before something attacked. */
+  /** Digs a block, and says whether it got through before something attacked or its air ran out. */
   async #digUndisturbed(block: Block): Promise<boolean> {
     let isDisturbed = false;
     const watch = setInterval(() => {
-      if (this.#isDead || this.#attacker() !== null) {
+      if (this.#isDead || this.#attacker() !== null || this.#hasToBreathe()) {
         isDisturbed = true;
         this.bot.stopDigging();
       }

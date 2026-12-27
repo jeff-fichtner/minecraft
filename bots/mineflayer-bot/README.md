@@ -53,8 +53,8 @@ along when it sees animals near its first trees, and looks for more for up to fi
 in each life, because without food it does not heal there. It cooks the meat with the iron, and eats and rests when it is hurt.
 
 Above ground it walks in legs of 48 blocks to where it has not been, along the coast rather than out to sea, and not down into
-caves. When it would look for wood, water or food up there at night with anything on it that is worth keeping, it digs itself in
-and waits for the morning.
+caves. When it would look for wood, water or food up there at night with anything on it that is worth keeping, or has died that
+night already, it digs itself in and waits for the morning.
 
 ## What it may know
 

@@ -95,6 +95,7 @@ export class Player {
   #huntsUntil: number | undefined;
   #huntsAgainAt = 0;
   #hasProvided = false;
+  #hasDiedTonight = false;
   #steps = 0;
 
   #task: Task | undefined;
@@ -179,6 +180,7 @@ export class Player {
     }
     const isWorthIt = this.#hasValuables && !death.isBurnt;
     this.#hasProvided = false;
+    this.#hasDiedTonight = !this.bot.time.isDay;
     this.#note("died", { at: String(death.at), dimension: death.dimension, isWorthIt });
     if (isWorthIt) {
       this.#known.lost = { at: death.at, dimension: death.dimension, tries: 0 };
@@ -223,7 +225,7 @@ export class Player {
       const entrance = body.ways().entranceTo(lost.at, body.feet())!;
       if (entrance.distanceTo(body.feet()) > 1) {
         await this.#walkOverTo(entrance);
-        await body.walkNear(entrance, 0, 20);
+        await this.#getOnto(entrance);
       }
       await body.goTo(body.ways().nearest(lost.at)!);
       // It may have fallen on from the last place it walked in.
@@ -240,6 +242,16 @@ export class Player {
     }
     this.#known.lost = undefined;
     this.#note("has its things back", { carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
+  }
+
+  /** To a place close by, through the ground where no way leads there. */
+  async #getOnto(place: Vec3): Promise<void> {
+    if (this.#body.seesPath(place, 0)) {
+      return this.#body.walkNear(place, 0, 20);
+    }
+    for (let left = DIGS_FOR_LOST; left > 0 && !this.#body.feet().equals(place); left -= 1) {
+      await this.#digOn(place);
+    }
   }
 
   /** Over land in legs. */
@@ -337,9 +349,10 @@ export class Player {
     }
   }
 
-  /** Whether it would walk about above ground in the dark, with things on it that it would be a pity to lose. */
+  /** Whether it would walk about above ground in the dark, with things on it that it would be a pity to lose, or in a night it died in. */
   #isOutAtNight(task: Task): boolean {
-    return this.bot.game.dimension === "overworld" && !this.bot.time.isDay && this.#hasValuables && this.#body.isOutside() && !this.#body.isWet()
+    this.#hasDiedTonight &&= !this.bot.time.isDay;
+    return this.bot.game.dimension === "overworld" && !this.bot.time.isDay && (this.#hasValuables || this.#hasDiedTonight) && this.#body.isOutside() && !this.#body.isWet()
       && (SURFACE_TASKS.includes(task) || this.#wantsToHunt());
   }
 
