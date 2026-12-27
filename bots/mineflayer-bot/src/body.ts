@@ -60,6 +60,8 @@ const PEACEFUL_HOSTILES = ["enderman", "zombified_piglin"];
 /** Seconds without a blow after which a mob is out of reach, and how long it is then left alone. */
 const NO_BLOW = 8;
 const LEFT_ALONE = 15;
+/** So close a blow gets home. */
+const ARMS_LENGTH = 3;
 /** How many steps of a way it knows the player walks at a time. */
 const LEG = 10;
 /** Milliseconds the path planner thinks at a time, and when it found nothing in that. */
@@ -469,8 +471,10 @@ export class Body {
 
   #attacker(): Entity | null {
     const { bot } = this;
-    return bot.nearestEntity((entity) => attacks(entity) && (this.#leftAlone.get(entity.id) ?? 0) < Date.now()
-      && entity.position.distanceTo(bot.entity.position) < 6 && seesEntity(bot, entity));
+    const distance = (entity: Entity) => entity.position.distanceTo(bot.entity.position);
+    // A creeper that comes within reach after all is about to blow up.
+    const isLeftAlone = (entity: Entity) => (this.#leftAlone.get(entity.id) ?? 0) >= Date.now() && !(entity.name === "creeper" && distance(entity) < ARMS_LENGTH);
+    return bot.nearestEntity((entity) => attacks(entity) && !isLeftAlone(entity) && distance(entity) < 6 && seesEntity(bot, entity));
   }
 
   async #fight(): Promise<void> {
@@ -516,7 +520,7 @@ export class Body {
           wantsShield ? bot.activateItem(true) : bot.deactivateItem();
           isShielded = wantsShield;
         }
-        if (distance < 3 && Date.now() - hit >= rest) {
+        if (distance < ARMS_LENGTH && Date.now() - hit >= rest) {
           bot.attack(mob);
           hit = Date.now();
         }
