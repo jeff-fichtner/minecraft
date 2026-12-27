@@ -125,13 +125,16 @@ function untilIronPickaxe(carried: Carried): Task {
   if (carried("iron_ingot") >= ORES) {
     return canMakeATool(carried) ? "iron pickaxe" : "wood";
   }
-  if (ironIn(carried) >= ORES && (hasStonePickaxe || carried("furnace") > 0)) {
+  const hasStone = stoneIn(carried) >= STONE_FOR_THE_TOOLS;
+  const hasPickaxe = hasStonePickaxe || carried("wooden_pickaxe") > 0;
+  // Without a pickaxe there is no room for a furnace in the rock. One of stone comes first where there is stone for it.
+  if (ironIn(carried) >= ORES && (hasStonePickaxe || carried("furnace") > 0) && (hasPickaxe || !hasStone)) {
     return smeltOrWood(carried);
   }
   if (hasStonePickaxe) {
     return "iron ore";
   }
-  if (stoneIn(carried) >= STONE_FOR_THE_TOOLS) {
+  if (hasStone) {
     return canMakeATool(carried) ? "stone tools" : "wood";
   }
   if (carried("wooden_pickaxe") > 0) {

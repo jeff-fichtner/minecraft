@@ -4,7 +4,7 @@ import { Body, DeadEnd, HEADINGS, MEATS, Over, REACH, Setback, type Note, WEAK }
 import { chooseCourse } from "./course.ts";
 import type { Lost, Memory } from "./memory.ts";
 import {
-  canSaw, DIAMONDS, gearToMake, hasNetherRock, ironWanted, LOGS, missingGear, nextTask, OBSIDIAN, ORES, PLANKS, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task,
+  canSaw, DIAMONDS, gearToMake, hasNetherRock, ironWanted, LOGS, missingGear, nextTask, OBSIDIAN, ORES, PLANKS, planksIn, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task,
 } from "./needs.ts";
 import { Portal } from "./portal.ts";
 import { eyes, isClearTo, seenBlocks, sees, seesEntity } from "./sight.ts";
@@ -48,6 +48,8 @@ const DIRT_FOR_THE_WAY = 12;
 const WORTH_FETCHING = ["stone_pickaxe", "iron_pickaxe", "diamond_pickaxe", "raw_iron", "iron_ingot", "diamond", "iron_chestplate", "bucket"];
 /** What it walks about for above ground. */
 const SURFACE_TASKS: Task[] = ["wood", "water", "flint"];
+/** So much wood it takes along whenever it gathers some. */
+const PLANKS_TO_GO_ON = 24;
 const PREY_SIGHT = 48;
 /** So far it walks before it looks around again. */
 const LOOK_AHEAD = 48;
@@ -398,7 +400,7 @@ export class Player {
   /** Goes back up to where it came into the world, by the way it knows, or by a new staircase when it knows none. */
   async #goHome(): Promise<void> {
     try {
-      await this.#goUp();
+      await this.#body.byHand(() => this.#goUp());
     } catch (error) {
       if (!(error instanceof Setback) || this.#body.canBuild() || this.#body.hasDied || error.message === "died") {
         throw error;
@@ -419,9 +421,9 @@ export class Player {
         if (!(error instanceof Setback) || body.hasDied || error.message === "died") {
           throw error;
         }
-        // Something is wrong with the way it came. A step up, by hand if need be, leads out as well.
+        // Something is wrong with the way it came. A step up leads out as well.
         this.#note("climbs instead", { why: error.message });
-        await body.byHand(() => body.tunnelToOneOf([0, 1, 3, 2].map((turn) => HEADINGS[(this.#heading + turn) % HEADINGS.length]!), 1));
+        await body.tunnelToOneOf([0, 1, 3, 2].map((turn) => HEADINGS[(this.#heading + turn) % HEADINGS.length]!), 1);
         return;
       }
     }
@@ -526,6 +528,10 @@ export class Player {
     await body.pickUp(LOGS, 8);
     if (LOGS.reduce((sum, log) => sum + body.carried(log), 0) === before) {
       this.#givenUp.add(String(target));
+    }
+    if (planksIn(body.carried) < PLANKS_TO_GO_ON) {
+      // One log may do for now, but then it would soon come up here again.
+      return this.#gatherWood();
     }
   }
 

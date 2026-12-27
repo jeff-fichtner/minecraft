@@ -27,6 +27,12 @@ test("when every pickaxe is worn out, a new one comes from the stone and wood at
   assert.equal(carrying({ cobblestone: 64, crafting_table: 1 }), "wood");
 });
 
+test("without any pickaxe, one of stone comes before smelting", () => {
+  const rest = { furnace: 2, coal: 2, raw_iron: 3, cobblestone: 64, crafting_table: 1 };
+  assert.equal(carrying(rest), "wood");
+  assert.equal(carrying({ ...rest, oak_planks: 2 }), "stone tools");
+});
+
 test("planks of two kinds don't make a recipe that takes one kind", () => {
   const nearly = { cobblestone: 64, crafting_table: 1 };
   assert.equal(carrying({ ...nearly, oak_planks: 1, birch_planks: 1 }), "wood");
