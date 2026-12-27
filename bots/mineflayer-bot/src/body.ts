@@ -6,7 +6,7 @@ import type { goals } from "mineflayer-pathfinder";
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
 import { STONES } from "./needs.ts";
-import { aimsAt, eyes, isClearTo, neighbours, seesEntity } from "./sight.ts";
+import { aimsAt, eyes, isClearTo, neighbours, seenBlocks, seesEntity } from "./sight.ts";
 import { Ways } from "./ways.ts";
 
 const { Movements, pathfinder, goals: goalKinds } = pathfinding;
@@ -84,6 +84,11 @@ const FREE_SLOTS = 4;
 const SHOOTERS = ["skeleton", "stray", "bogged", "parched", "pillager", "piglin"];
 /** They fall when what is below them is gone, as soon as something beside them changes. */
 const LOOSE = ["gravel", "sand", "red_sand"];
+/** What gives dirt when it is dug by hand. */
+const EARTH = ["dirt", "grass_block", "podzol", "mycelium"];
+/** How far off a mob is met. With a shield the player goes up to those that shoot, too. */
+const NEAR = 6;
+const BOWSHOT = 14;
 /** Lava, and all that is under water. */
 const FLUIDS = ["water", "lava", "seagrass", "tall_seagrass", "kelp", "kelp_plant", "bubble_column"];
 
@@ -108,6 +113,8 @@ export class Body {
   /** Where the player died and whether what it carried burnt there. The next thing it does is told. */
   #death: { at: Vec3; dimension: string; isBurnt: boolean } | undefined;
   #digsByHand = false;
+  /** While it frees itself or picks up dirt to build with, it does nothing else. */
+  #isBusy = false;
   /** Its health when it last looked out. */
   #healthBefore = 0;
   readonly #isOver: () => boolean;
@@ -274,6 +281,10 @@ export class Body {
       await this.comeBack();
       throw new Setback("died");
     }
+    if (this.#isBusy) {
+      return;
+    }
+    await this.#digFree();
     await this.#fight();
     await this.#takeCover();
     if (this.#trail.length > 0 && this.isWet()) {
@@ -283,6 +294,58 @@ export class Body {
       }
       throw new DeadEnd("the tunnel is flooded", { name: "flood", at: this.feet() });
     }
+  }
+
+  /** Whoever is buried by gravel or sand digs out what is around their head. */
+  async #digFree(): Promise<void> {
+    const head = () => this.feet().offset(0, 1, 0);
+    if (!LOOSE.includes(this.block(head()).name)) {
+      return;
+    }
+    this.note("digs itself free", { from: this.block(head()).name });
+    await this.#whileBusy(async () => {
+      // What lies above comes down after it.
+      for (let calm = 0; calm < 10 && !this.#isDead;) {
+        if (LOOSE.includes(this.block(head()).name)) {
+          await this.attempt("digging free", this.bot.dig(this.block(head()), true));
+          calm = 0;
+        } else {
+          await wait(TICK);
+          calm += 1;
+        }
+      }
+    });
+    this.#healthBefore = this.bot.health;
+  }
+
+  async #whileBusy(doing: () => Promise<void>): Promise<void> {
+    this.#isBusy = true;
+    try {
+      await doing();
+    } finally {
+      this.#isBusy = false;
+    }
+  }
+
+  /** Digs dirt around itself by hand to build with, as far as it is there and in reach. */
+  async collectDirt(count: number): Promise<void> {
+    const from = this.feet();
+    this.note("collects dirt");
+    await this.#whileBusy(() => this.byHand(async () => {
+      for (let left = 2 * count; left > 0 && this.carried("dirt") < count; left -= 1) {
+        const earth = seenBlocks(this.bot, EARTH, 5, 40).find((at) => this.canReach(at) && at.y >= from.y - 1 && !at.equals(from.offset(0, -1, 0)) &&
+           !neighbours(at).some((next) => this.isFluid(next)));
+        if (earth === undefined) {
+          break;
+        }
+        await this.dig(earth);
+        await wait(300);
+        await this.pickUp(["dirt"], 4);
+      }
+      if (!this.feet().equals(from)) {
+        await this.walkNear(from, 0, 5);
+      }
+    }));
   }
 
   /** What the trail is up to a place on it, or all of it when the place isn't on it. */
@@ -337,7 +400,11 @@ export class Body {
   #attacker(): Entity | null {
     const { bot } = this;
     return bot.nearestEntity((entity) => attacks(entity) && (this.#leftAlone.get(entity.id) ?? 0) < Date.now()
-      && entity.position.distanceTo(bot.entity.position) < 6 && seesEntity(bot, entity));
+      && entity.position.distanceTo(bot.entity.position) < (this.#hasShield() && SHOOTERS.includes(entity.name ?? "") ? BOWSHOT : NEAR) && seesEntity(bot, entity));
+  }
+
+  #hasShield(): boolean {
+    return this.bot.inventory.slots[ARMOUR_SLOTS["off-hand"]]?.name === "shield";
   }
 
   async #fight(): Promise<void> {
@@ -359,7 +426,7 @@ export class Body {
       await this.hold(weapon);
     }
     const rest = weapon === undefined ? HAND_REST : weapon === "stone_sword" ? SWORD_REST : PICKAXE_REST;
-    const hasShield = bot.inventory.slots[ARMOUR_SLOTS["off-hand"]]?.name === "shield";
+    const hasShield = this.#hasShield();
     /** Behind its shield a player is slow. */
     let isShielded = false;
     const start = Date.now();
@@ -390,7 +457,8 @@ export class Body {
         bot.setControlState("sneak", isShielded);
         bot.setControlState("back", attacks(mob) && this.#canStep(mob, -1) && (distance < 2.2 || (isResting && distance < 3)));
         bot.setControlState("forward", !isResting && distance >= 2.8 && mob.name !== "creeper" && this.#canStep(mob, 1));
-        bot.setControlState("jump", (bot.entity as { isCollidedHorizontally?: boolean }).isCollidedHorizontally === true && distance >= 2.8);
+        // In water it has to swim, or it sinks.
+        bot.setControlState("jump", (bot.entity as { isCollidedHorizontally?: boolean }).isCollidedHorizontally === true && distance >= 2.8 || this.isWet());
         await wait(TICK);
       }
     } finally {
@@ -667,6 +735,9 @@ export class Body {
   }
 
   async fill(at: Vec3): Promise<void> {
+    if (!this.#isBusy && !FILLERS.some((name) => this.carried(name) > 0)) {
+      await this.collectDirt(4);
+    }
     await this.place(at, FILLERS);
   }
 
@@ -784,11 +855,12 @@ export class Body {
 
   /** Digs by hand while it does something, when there is no pickaxe left. */
   async byHand(doing: () => Promise<void>): Promise<void> {
+    const before = this.#digsByHand;
     this.#digsByHand = true;
     try {
       await doing();
     } finally {
-      this.#digsByHand = false;
+      this.#digsByHand = before;
     }
   }
 

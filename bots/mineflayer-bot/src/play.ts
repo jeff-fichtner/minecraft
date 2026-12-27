@@ -39,14 +39,19 @@ const TRIES_FOR_LOST = 3;
 const MOST_OLD_STEPS = 60;
 /** So many steps it digs from the last place it knows on the way there. */
 const DIGS_FOR_LOST = 16;
+/** To fill the gaps in it. */
+const DIRT_FOR_THE_WAY = 12;
 /** What makes going back for them worth it. */
 const WORTH_FETCHING = ["stone_pickaxe", "iron_pickaxe", "diamond_pickaxe", "raw_iron", "iron_ingot", "diamond", "iron_chestplate", "bucket"];
+const PREY_SIGHT = 48;
 const PREY = ["cow", "pig", "sheep", "chicken", "rabbit"];
 /** Meat for the whole trip, and enough to go on when it had to look for some. */
 const MEAT_ENOUGH = 8;
 const MEAT_TO_GO_ON = 5;
 /** So long it looks for something to eat, and so long it then does without. */
 const HUNT_MINUTES = 8;
+/** So long it looks for animals before it goes below ground for the first time, for without food nothing heals there. */
+const PROVISION_MINUTES = 5;
 const HUNGRY_MINUTES = 15;
 /** A furnace takes 10 seconds for each ore. */
 const SMELT_SECONDS = 10;
@@ -81,6 +86,7 @@ export class Player {
   /** Until when it looks for food, while it does, and before when it doesn't start again. */
   #huntsUntil: number | undefined;
   #huntsAgainAt = 0;
+  #hasProvided = false;
   #steps = 0;
 
   #task: Task | undefined;
@@ -164,6 +170,7 @@ export class Player {
       return;
     }
     const isWorthIt = this.#hasValuables && !death.isBurnt;
+    this.#hasProvided = false;
     this.#note("died", { at: String(death.at), dimension: death.dimension, isWorthIt });
     if (isWorthIt) {
       this.#known.lost = { at: death.at, dimension: death.dimension, tries: 0 };
@@ -185,6 +192,9 @@ export class Player {
     this.#note("goes for its things", { at: String(lost.at) });
     if (lost.dimension !== this.bot.game.dimension) {
       return lost.dimension === "the_nether" ? this.#portal.enter() : this.#portal.leave();
+    }
+    if (!this.#isBelowGround()) {
+      await body.collectDirt(DIRT_FOR_THE_WAY);
     }
     const start = body.ways().nearest(body.feet());
     await body.byHand(async () => {
@@ -261,7 +271,7 @@ export class Player {
       case "iron gear":
         return this.#makeTools(gearToMake(carried));
       case "diamonds":
-        return this.#search(DIAMOND_HEIGHT, () => carried("diamond") >= DIAMONDS || !body.canHarvest("diamond_ore"));
+        return this.#search(DIAMOND_HEIGHT, () => this.#nextWithout("diamonds"));
       case "diamond pickaxe":
         return this.#makeTools(["diamond_pickaxe"]);
       case "flint":
@@ -295,13 +305,18 @@ export class Player {
       this.#huntsUntil = now + HUNT_MINUTES * 60_000;
       this.#note("needs food", { health: this.bot.health, food: this.bot.food });
     }
+    if (this.#huntsUntil === undefined && this.#task === "stone" && !this.#hasProvided && !this.#isBelowGround()) {
+      this.#hasProvided = true;
+      this.#huntsUntil = now + PROVISION_MINUTES * 60_000;
+      this.#note("looks for food for the way", { meat: this.#meat() });
+    }
     if (this.#huntsUntil === undefined) {
       return false;
     }
     const isOver = now > this.#huntsUntil;
     if (isOver || this.#meat() >= MEAT_TO_GO_ON) {
       this.#huntsUntil = undefined;
-      this.#huntsAgainAt = isOver ? now + HUNGRY_MINUTES * 60_000 : 0;
+      this.#huntsAgainAt = isOver && this.#body.isInNeedOfFood() ? now + HUNGRY_MINUTES * 60_000 : 0;
       this.#note("goes on from the hunt", { meat: this.#meat(), health: this.bot.health, food: this.bot.food });
       return false;
     }
@@ -319,7 +334,17 @@ export class Player {
     const home = this.#known.home!;
     const start = body.ways().nearest(body.feet());
     if (start !== undefined && body.ways().between(start, home) !== undefined) {
-      return body.goTo(home);
+      try {
+        return await body.goTo(home);
+      } catch (error) {
+        if (!(error instanceof Setback) || body.hasDied || error.message === "died") {
+          throw error;
+        }
+        // Something is wrong with the way it came. A step up, by hand if need be, leads out as well.
+        this.#note("climbs instead", { why: error.message });
+        await body.byHand(() => body.tunnelToOneOf([0, 1, 3, 2].map((turn) => HEADINGS[(this.#heading + turn) % HEADINGS.length]!), 1));
+        return;
+      }
     }
     while (body.feet().y < home.y - TOO_DEEP) {
       await this.#onward(home.y);
@@ -417,12 +442,12 @@ export class Player {
     const body = this.#body;
     const { bot } = this;
     for (let left = 5; left > 0 && this.#meat() < MEAT_ENOUGH; left -= 1) {
-      const prey = bot.nearestEntity((entity) => PREY.includes(entity.name ?? "") && !this.#givenUp.has(`animal ${entity.id}`) && entity.position.distanceTo(bot.entity.position) < 24 && seesEntity(bot, entity));
+      const prey = bot.nearestEntity((entity) => PREY.includes(entity.name ?? "") && !this.#givenUp.has(`animal ${entity.id}`) && entity.position.distanceTo(bot.entity.position) < PREY_SIGHT && seesEntity(bot, entity));
       if (prey === null) {
         return;
       }
       this.#givenUp.add(`animal ${prey.id}`);
-      await body.walkNear(prey.position, 2, 12);
+      await body.walkNear(prey.position, 2, 20);
       const inSight = () => {
         const entity = bot.entities[prey.id];
         return entity !== undefined && seesEntity(bot, entity) ? entity : null;
