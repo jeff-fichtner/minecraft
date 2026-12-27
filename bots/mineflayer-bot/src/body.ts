@@ -2,6 +2,7 @@ import type { Bot } from "mineflayer";
 import pathfinding from "mineflayer-pathfinder";
 import type { Block } from "prismarine-block";
 import type { Entity } from "prismarine-entity";
+import type { Item } from "prismarine-item";
 import type { goals } from "mineflayer-pathfinder";
 import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
@@ -205,15 +206,11 @@ export class Body {
     }
   }
 
-  /** Throws away stone and the like behind it before its pockets are full, so that ore still fits in. */
-  async tidy(): Promise<void> {
-    const { bot } = this;
-    if (bot.inventory.emptySlotCount() >= FREE_SLOTS) {
-      return;
-    }
+  /** The stacks it has no use for. */
+  #junk(): Item[] {
     let fillers = 0;
     let gravel = 0;
-    const junk = bot.inventory.items().toSorted((one, other) => other.count - one.count).filter(({ name }) => {
+    return this.bot.inventory.items().toSorted((one, other) => other.count - one.count).filter(({ name }) => {
       if (KEPT.test(name) || FOODS.includes(name)) {
         return false;
       }
@@ -224,6 +221,19 @@ export class Body {
       fillers += Number(FILLERS.includes(name));
       return !FILLERS.includes(name) || fillers > KEPT_FILLERS;
     });
+  }
+
+  async #throwAway(item: Item): Promise<void> {
+    await this.attempt(`throwing away ${item.name}`, this.bot.tossStack(item));
+  }
+
+  /** Throws away stone and the like behind it before its pockets are full, so that ore still fits in. */
+  async tidy(): Promise<void> {
+    const { bot } = this;
+    if (bot.inventory.emptySlotCount() >= FREE_SLOTS) {
+      return;
+    }
+    const junk = this.#junk();
     // What lies beside the player it picks up again, so it takes the junk some steps back first.
     const back: Vec3[] = [];
     for (let last = this.#trail.at(-1); back.length < COVER && last !== undefined && last.y - this.feet().y <= 1; last = this.#trail.at(-1)) {
@@ -235,7 +245,7 @@ export class Body {
       await bot.lookAt(behind.offset(0.5, 1.6, 0.5), true);
     }
     for (const item of junk) {
-      await this.attempt(`throwing away ${item.name}`, bot.tossStack(item));
+      await this.#throwAway(item);
     }
     for (const at of back) {
       const from = this.feet();
@@ -903,6 +913,11 @@ export class Body {
     const { bot } = this;
     const full = `${name}_bucket`;
     const before = this.carried(full);
+    const [useless] = this.#junk();
+    if (bot.inventory.emptySlotCount() === 0 && useless !== undefined) {
+      // One bucket out of a stack needs a slot of its own once it is full, or it falls to the ground.
+      await this.#throwAway(useless);
+    }
     await this.hold("bucket");
     await bot.lookAt(point, true);
     await wait(TICK);

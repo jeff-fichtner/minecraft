@@ -576,7 +576,7 @@ export class Player {
     }
   }
 
-  /** Walks on to where there is something new to see. Where no way leads on, it climbs. */
+  /** Walks on to where there is something new to see. Where no way leads on it climbs, or digs down from a ledge. */
   async #explore(): Promise<void> {
     const { x, z } = this.bot.entity.position;
     this.#turnFromTheSea();
@@ -591,9 +591,10 @@ export class Player {
         this.#turnToNewGround();
       }
       if (gone < STUCK_DISTANCE && error instanceof Setback) {
-        const { x: dx, z: dz } = HEADINGS[this.#heading]!;
+        const ahead = HEADINGS[this.#heading]!;
+        const isOnLedge = [1, 0, -1, -2, -3, -4].every((up) => !this.#body.isSolid(this.#body.feet().plus(ahead).offset(0, up, 0)));
         for (let left = CLIMB; left > 0; left -= 1) {
-          await this.#body.climb(dx, dz);
+          await (isOnLedge ? this.#body.byHand(() => this.#body.tunnelToOneOf(HEADINGS, -1)) : this.#body.climb(ahead.x, ahead.z));
         }
       }
       throw error;
@@ -726,6 +727,10 @@ export class Player {
       return this.#getAway();
     }
     this.#heading = course.heading;
+    if (course.dy === 1 && wanted !== 1 && body.isOutside()) {
+      // Round a drop above ground leads a way on foot, and not stairs into the sky.
+      return this.#explore();
+    }
     const { x, z } = HEADINGS[course.heading]!;
     const next = body.feet().offset(x, course.dy, z);
     this.#oldSteps = body.ways().nearest(next)?.equals(next) === true ? this.#oldSteps + 1 : 0;
