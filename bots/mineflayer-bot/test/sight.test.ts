@@ -11,7 +11,7 @@ const Chunk = require("prismarine-chunk")(registry);
 const World = require("prismarine-world")(registry);
 
 /** A player who stands in an empty chunk with the given blocks, all of it equally light. */
-function standing(blocks: Record<string, Vec3[]>, light: number): Bot {
+function standing(blocks: Record<string, Vec3[]>, light: number, dimension = "overworld"): Bot {
   const chunk = new Chunk();
   for (let x = 0; x < 16; x += 1) {
     for (let y = 0; y < 16; y += 1) {
@@ -28,6 +28,7 @@ function standing(blocks: Record<string, Vec3[]>, light: number): Bot {
   world.setColumn(0, 0, chunk);
   return {
     registry, world,
+    game: { dimension },
     entity: { position: new Vec3(8.5, 1, 8.5) },
     blockAt: (place: Vec3) => world.getBlock(place),
     findBlocks: ({ matching }: { matching: number[] }) => at.filter(({ id }) => matching.includes(id)).map(({ place }) => place),
@@ -61,6 +62,11 @@ test("in the dark only what is close is seen", () => {
   assert.ok(sees(standing({ iron_ore: [ORE] }, 0), ORE));
   assert.ok(!sees(standing({ iron_ore: [far] }, 0), far));
   assert.ok(sees(standing({ iron_ore: [far] }, 15), far));
+});
+
+test("in the Nether it is never too dark to see far", () => {
+  const far = new Vec3(15, 2, 8);
+  assert.ok(sees(standing({ iron_ore: [far] }, 0, "the_nether"), far));
 });
 
 test("nothing is seen through lava, but it is through water", () => {

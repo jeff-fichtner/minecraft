@@ -41,7 +41,8 @@ question is asked again.
 4. **Obsidian**: it goes to lava it has seen, and stands above it at its edge. In the wall of its tunnel it digs a niche with a hole
    in the floor. One bucket of lava goes into the hole and water over it, which makes one obsidian: ten times.
 5. **Portal**: a frame without corners, in the rock beside the tunnel, lit with flint and steel.
-6. **Nether**: it steps out of the portal, notes which mobs it sees, takes a piece of its rock, and goes back through.
+6. **Nether**: it steps out of the portal, notes which mobs it sees, takes a piece of its rock, and goes back through. From a ledge
+   over a lava sea it builds a closed shaft up to the rock of the roof, and comes down in it again.
 
 Below ground it digs its own tunnels. Water, lava and deep drops are closed off and remembered, and the next tunnel is laid
 around them (`src/course.ts`), or below or above when they are on all sides. It remembers the ways it has gone (`src/ways.ts`),
@@ -62,7 +63,7 @@ The server gives no operator rights, and a run's seed is written down but not to
 about all the blocks nearby, those inside the rock too, so:
 
 - **What it looks for, it has to see** (`src/sight.ts`): a clear line from its eyes to a side of the block, not through rock
-  or lava, and in the dark no further than 6 blocks. The same goes for mobs and for what lies on the ground, except for what
+  or lava, and in the dark no further than 6 blocks, except in the Nether, which glows by itself. The same goes for mobs and for what lies on the ground, except for what
   lies where the player just dug: it digs to that.
 - **It places a block only against a side its crosshair gets to**, and leans over an edge for that.
 - **It doesn't plan through rock.** The path planner knows the ground around the player, seen or not, but digs through nothing

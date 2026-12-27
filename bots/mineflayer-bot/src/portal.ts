@@ -475,6 +475,9 @@ export class Portal {
       }
     }
     const further = seenBlocks(bot, NETHER_GROUND, 16, 10).find((at) => !body.canReach(at));
+    if (further === undefined && !body.isSolid(outside.offset(0, -2, 0))) {
+      return this.#fetchFromAbove();
+    }
     if (further === undefined) {
       // Under whatever else grows there it is rock.
       return body.tunnelToOneOf(HEADINGS, -1);
@@ -485,6 +488,29 @@ export class Portal {
     const from = body.feet();
     const sides = HEADINGS.toSorted((one, other) => from.plus(one).distanceTo(further) - from.plus(other).distanceTo(further));
     await body.tunnelToOneOf(sides, further.y > from.y + 2 ? 1 : 0);
+  }
+
+  /** From a ledge in the open, in a shaft it builds up to the roof of the Nether, and down in it again. */
+  async #fetchFromAbove(): Promise<void> {
+    const body = this.#body;
+    const { y } = body.feet();
+    this.#note("builds a shaft up to the rock");
+    await body.whileBusy(async () => {
+      try {
+        while (!hasNetherRock(body.carried)) {
+          const above = body.feet().offset(0, 2, 0);
+          if (body.isSolid(above) || body.isFluid(above)) {
+            await body.open(above);
+            await wait(500);
+          } else {
+            await body.rise();
+          }
+        }
+        this.#note("has a piece of the Nether");
+      } finally {
+        await body.sinkTo(y);
+      }
+    });
   }
 
   async #stepOut(gate: Vec3): Promise<void> {

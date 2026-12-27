@@ -367,7 +367,7 @@ export class Body {
     }
     const from = this.feet();
     this.note("digs itself free", { from: this.block(head()).name });
-    await this.#whileBusy(async () => {
+    await this.whileBusy(async () => {
       const back = this.#trail.pop();
       if (back !== undefined) {
         await this.#getOutTo(back);
@@ -401,7 +401,7 @@ export class Body {
     bot.clearControlStates();
   }
 
-  async #whileBusy(doing: () => Promise<void>): Promise<void> {
+  async whileBusy(doing: () => Promise<void>): Promise<void> {
     this.#isBusy = true;
     try {
       await doing();
@@ -414,7 +414,7 @@ export class Body {
   async collectDirt(count: number): Promise<void> {
     const from = this.feet();
     this.note("collects dirt");
-    await this.#whileBusy(() => this.byHand(async () => {
+    await this.whileBusy(() => this.byHand(async () => {
       for (let left = 2 * count; left > 0 && this.carried("dirt") < count; left -= 1) {
         const earth = seenBlocks(this.bot, EARTH, 5, 40).find((at) => this.canReach(at) && at.y >= from.y - 1 && !at.equals(from.offset(0, -1, 0)) &&
            !neighbours(at).some((next) => this.isFluid(next)));
@@ -1082,6 +1082,61 @@ export class Body {
     await this.stepTo(landing ?? to, dy === 1, hasFloor ? undefined : CENTRED);
     if (!isFromWater) {
       this.#trail = [...this.#trailTo(from), from];
+    }
+  }
+
+  /** Walls itself in, so that it can't fall and nothing can shoot it, and puts a block under its feet. */
+  async rise(): Promise<void> {
+    const { bot } = this;
+    const feet = this.feet();
+    const walls = HEADINGS.flatMap((side) => [-1, 0, 1].map((up) => feet.plus(side).offset(0, up, 0)));
+    for (let left = 3 * walls.length; left > 0; left -= 1) {
+      const gap = walls.find((at) => !this.isSolid(at) && this.block(at).name !== "nether_portal");
+      if (gap === undefined) {
+        break;
+      }
+      // It may have leant over the edge for the last one.
+      await this.stepTo(feet, false, CENTRED);
+      try {
+        await this.fill(gap);
+      } catch (error) {
+        // What flies past keeps a block from being placed for a moment.
+        if (!(error instanceof Setback) || error instanceof DeadEnd || !this.canBuild()) {
+          throw error;
+        }
+      }
+    }
+    const filler = FILLERS.find((name) => this.carried(name) > 0);
+    if (filler === undefined) {
+      throw new Setback(`nothing to place at ${feet}`);
+    }
+    await this.stepTo(feet, false, CENTRED);
+    await this.hold(filler);
+    await bot.lookAt(feet.offset(0.5, 0, 0.5), true);
+    bot.setControlState("jump", true);
+    try {
+      for (let left = 10; left > 0 && bot.entity.position.y < feet.y + 1; left -= 1) {
+        await wait(TICK);
+      }
+      await this.attempt("placing a block underfoot", bot.placeBlock(this.block(feet.offset(0, -1, 0)), new Vec3(0, 1, 0)));
+    } finally {
+      bot.clearControlStates();
+    }
+    await this.#land();
+  }
+
+  /** Digs down underfoot in a shaft of its own. */
+  async sinkTo(height: number): Promise<void> {
+    while (this.feet().y > height) {
+      await this.dig(this.feet().offset(0, -1, 0));
+      await this.#land();
+    }
+  }
+
+  async #land(): Promise<void> {
+    await wait(2 * TICK);
+    for (let left = 20; left > 0 && !(this.bot.entity.onGround && this.isSolid(this.feet().offset(0, -1, 0))); left -= 1) {
+      await wait(TICK);
     }
   }
 
