@@ -88,6 +88,10 @@ const FREE_SLOTS = 4;
 const SHOOTERS = ["skeleton", "stray", "bogged", "parched", "pillager", "piglin"];
 /** They fall when what is below them is gone, as soon as something beside them changes. */
 const LOOSE = ["gravel", "sand", "red_sand"];
+/** What the sea looks like from above. */
+const SEA = ["water", "ice", "packed_ice", "kelp", "seagrass", "tall_seagrass"];
+/** How much higher or lower the land may be a little further on. */
+const HILL = 40;
 /** What gives dirt when it is dug by hand. */
 const EARTH = ["dirt", "grass_block", "podzol", "mycelium"];
 /** Lava, and all that is under water. */
@@ -602,6 +606,20 @@ export class Body {
     return (this.bot.blockAt(eyes(this.bot))?.skyLight ?? 0) > 0;
   }
 
+  /** Whether there is nothing but water or ice on top over most of the way this far ahead. */
+  isSeaAhead(direction: Vec3, distance: number): boolean {
+    const isSea = [1 / 3, 2 / 3, 1].map((part) => this.bot.entity.position.plus(direction.scaled(part * distance)).floored()).filter((at) => {
+      for (let y = at.y + HILL; y > at.y - HILL; y -= 1) {
+        const block = this.bot.blockAt(new Vec3(at.x, y, at.z), false);
+        if (block !== null && block.name !== "air") {
+          return SEA.includes(block.name);
+        }
+      }
+      return false;
+    });
+    return isSea.length >= 2;
+  }
+
   /** Walks to somewhere above or below a place. Whoever sets out under the open sky doesn't walk down into a cave on the way. */
   async walkToColumn(x: number, z: number, near: number, seconds: number): Promise<void> {
     this.#staysOutside = this.isOutside();
@@ -1027,6 +1045,11 @@ export class Body {
         this.note("leaves a drop", { at: String(drop.position), from: String(this.bot.entity.position), why: error.message });
       }
     }
+  }
+
+  /** Whether it sees something lying around a place. */
+  seesDropsAt(place: Vec3): boolean {
+    return this.bot.nearestEntity((entity) => entity.name === "item" && entity.position.distanceTo(place) < 4 && seesEntity(this.bot, entity)) !== null;
   }
 
   /** Puts a table or a furnace down, uses it, and takes it along again with what was in it. */

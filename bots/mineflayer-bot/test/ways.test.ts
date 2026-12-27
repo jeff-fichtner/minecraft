@@ -29,3 +29,8 @@ test("where no way leads to a place it knows how to get near", () => {
   const ways = walked([0, 0, 0], [1, 0, 0], [2, 0, 0], [3, -9, 0]);
   assert.deepEqual(ways.towards(new Vec3(0, 0, 0), new Vec3(3, -9, 0))?.at(-1), new Vec3(2, 0, 0));
 });
+
+test("somebody who isn't on the ways to a place gets onto them above ground", () => {
+  const ways = walked([0, 9, 0], [1, 8, 0], [2, 7, 0], [3, 6, 0], [4, 5, 0], [50, 9, 0], [8, 9, 0]);
+  assert.deepEqual(ways.entranceTo(new Vec3(4, 4, 0), new Vec3(8, 9, 0)), new Vec3(0, 9, 0));
+});

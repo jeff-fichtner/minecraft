@@ -202,12 +202,15 @@ export class Player {
     if (!this.#isBelowGround()) {
       await body.collectDirt(DIRT_FOR_THE_WAY);
     }
-    const start = body.ways().nearest(body.feet());
     await body.byHand(async () => {
-      await body.goTo((start && body.ways().towards(start, lost.at)?.at(-1)) ?? lost.at);
-      await this.#walkOverTo(lost.at);
+      const entrance = body.ways().entranceTo(lost.at, body.feet())!;
+      if (entrance.distanceTo(body.feet()) > 1) {
+        await this.#walkOverTo(entrance);
+        await body.walkNear(entrance, 1, 20);
+      }
+      await body.goTo(body.ways().nearest(lost.at)!);
       // It may have fallen on from the last place it walked in.
-      for (let left = DIGS_FOR_LOST; left > 0 && body.feet().distanceTo(lost.at) > 2; left -= 1) {
+      for (let left = DIGS_FOR_LOST; left > 0 && body.feet().distanceTo(lost.at) > 2 && !body.seesDropsAt(lost.at); left -= 1) {
         await this.#digOn(lost.at);
       }
     });
@@ -222,7 +225,7 @@ export class Player {
     this.#note("has its things back", { carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
   }
 
-  /** Over land in legs, as far as the known ways don't lead there. */
+  /** Over land in legs. */
   async #walkOverTo(target: Vec3): Promise<void> {
     const away = () => new Vec3(target.x - this.bot.entity.position.x, 0, target.z - this.bot.entity.position.z);
     for (let left = Math.ceil(away().norm() / LOOK_AHEAD) + 2; left > 0 && away().norm() > PICKS_UP_FROM && this.#body.isOutside(); left -= 1) {
@@ -443,15 +446,23 @@ export class Player {
     this.#heading = (this.#heading + 1) % HEADINGS.length;
   }
 
+  /** Along the coast instead of out to sea. With water all around it keeps going straight on. */
+  #turnFromTheSea(): void {
+    const isLand = (turn: number) => !this.#body.isSeaAhead(HEADINGS[(this.#heading + turn) % HEADINGS.length]!, LOOK_AHEAD);
+    if (!isLand(0) && [1, 2, 3].some(isLand)) {
+      this.#turnToNewGround(isLand);
+    }
+  }
+
   /** Turns to where it hasn't been yet: to the side, or back, whichever leads furthest from its own ways. */
-  #turnToNewGround(): void {
+  #turnToNewGround(isGood = (_turn: number) => true): void {
     const here = this.#body.feet();
     const ways = this.#body.ways();
     const newness = (turn: number) => {
       const there = here.plus(HEADINGS[(this.#heading + turn) % HEADINGS.length]!.scaled(LOOK_AHEAD));
       return ways.nearest(there)?.distanceTo(there) ?? 0;
     };
-    const turn = [1, 3, 2].toSorted((one, other) => newness(other) - newness(one))[0]!;
+    const turn = [1, 3, 2].filter(isGood).toSorted((one, other) => newness(other) - newness(one))[0]!;
     this.#heading = (this.#heading + turn) % HEADINGS.length;
   }
 
@@ -534,6 +545,7 @@ export class Player {
   /** Walks on to where there is something new to see. Where no way leads on, it climbs. */
   async #explore(): Promise<void> {
     const { x, z } = this.bot.entity.position;
+    this.#turnFromTheSea();
     const ahead = HEADINGS[this.#heading]!.scaled(LOOK_AHEAD);
     this.#note("explores", { x: Math.round(x), z: Math.round(z) });
     this.#portal.lookForLava();
