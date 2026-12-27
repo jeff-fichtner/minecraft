@@ -388,6 +388,11 @@ export class Body {
       if (last === undefined) {
         return gone;
       }
+      const floor = last.offset(0, -1, 0);
+      if (!this.isSolid(floor) && this.block(floor).name !== "water") {
+        // It may have opened it itself since, to get at lava.
+        await this.fill(floor);
+      }
       await this.stepTo(last, last.y > this.feet().y);
     }
     return steps;
