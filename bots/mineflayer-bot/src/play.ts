@@ -44,6 +44,8 @@ const DIRT_FOR_THE_WAY = 12;
 /** What makes going back for them worth it. */
 const WORTH_FETCHING = ["stone_pickaxe", "iron_pickaxe", "diamond_pickaxe", "raw_iron", "iron_ingot", "diamond", "iron_chestplate", "bucket"];
 const PREY_SIGHT = 48;
+/** So far it walks before it looks around again. */
+const LOOK_AHEAD = 48;
 const PREY = ["cow", "pig", "sheep", "chicken", "rabbit"];
 /** Meat for the whole trip, and enough to go on when it had to look for some. */
 const MEAT_ENOUGH = 8;
@@ -413,6 +415,18 @@ export class Player {
     this.#heading = (this.#heading + 1) % HEADINGS.length;
   }
 
+  /** Turns to where it hasn't been yet: to the side, or back, whichever leads furthest from its own ways. */
+  #turnToNewGround(): void {
+    const here = this.#body.feet();
+    const ways = this.#body.ways();
+    const newness = (turn: number) => {
+      const there = here.plus(HEADINGS[(this.#heading + turn) % HEADINGS.length]!.scaled(LOOK_AHEAD));
+      return ways.nearest(there)?.distanceTo(there) ?? 0;
+    };
+    const turn = [1, 3, 2].toSorted((one, other) => newness(other) - newness(one))[0]!;
+    this.#heading = (this.#heading + turn) % HEADINGS.length;
+  }
+
   async #gatherWood(): Promise<void> {
     const body = this.#body;
     await this.#hunt();
@@ -492,7 +506,7 @@ export class Player {
   /** Walks on to where there is something new to see. Where no way leads on, it climbs. */
   async #explore(): Promise<void> {
     const { x, z } = this.bot.entity.position;
-    const ahead = HEADINGS[this.#heading]!.scaled(48);
+    const ahead = HEADINGS[this.#heading]!.scaled(LOOK_AHEAD);
     this.#note("explores", { x: Math.round(x), z: Math.round(z) });
     this.#portal.lookForLava();
     try {
@@ -500,7 +514,7 @@ export class Player {
     } catch (error) {
       const gone = Math.hypot(this.bot.entity.position.x - x, this.bot.entity.position.z - z);
       if (gone < 20) {
-        this.#turn();
+        this.#turnToNewGround();
       }
       if (gone < STUCK_DISTANCE && error instanceof Setback) {
         const { x: dx, z: dz } = HEADINGS[this.#heading]!;
