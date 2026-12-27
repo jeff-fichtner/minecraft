@@ -382,12 +382,38 @@ export class Body {
       last = this.feet();
       await this.goBack(1);
     }
-    for (const at of [last, last.offset(0, 1, 0)]) {
+    await this.#close(last);
+    throw new DeadEnd("something shoots from the dark", { name: "shooter", at: from });
+  }
+
+  /** Closes the step of its tunnel beside it. */
+  async #close(step: Vec3): Promise<void> {
+    for (const at of [step, step.offset(0, 1, 0)]) {
       if (!this.isSolid(at) && !at.equals(this.feet().offset(0, 1, 0))) {
         await this.fill(at);
       }
     }
-    throw new DeadEnd("something shoots from the dark", { name: "shooter", at: from });
+  }
+
+  /** Digs itself in, closes the way in behind it, waits there and comes out again. */
+  async shelterUntil(isOver: () => boolean): Promise<void> {
+    for (let left = COVER; left > 0; left -= 1) {
+      await this.tunnelToOneOf(HEADINGS, -1);
+    }
+    const out = this.#trail.slice(-COVER).reverse();
+    if (out[0] !== undefined) {
+      await this.#close(out[0]);
+    }
+    while (!isOver()) {
+      await this.lookOut();
+      await this.eatIfNeeded();
+      await wait(1000);
+    }
+    for (const step of out) {
+      await this.open(step.offset(0, 1, 0));
+      await this.open(step);
+      await this.stepTo(step, true);
+    }
   }
 
   /** Waits until it is alive again after a death. */
@@ -569,9 +595,14 @@ export class Body {
     await this.walk(new goalKinds.GoalNear(at.x, at.y, at.z, near), seconds);
   }
 
+  /** Whether daylight comes in where it is, by day. */
+  isOutside(): boolean {
+    return (this.bot.blockAt(eyes(this.bot))?.skyLight ?? 0) > 0;
+  }
+
   /** Walks to somewhere above or below a place. Whoever sets out under the open sky doesn't walk down into a cave on the way. */
   async walkToColumn(x: number, z: number, near: number, seconds: number): Promise<void> {
-    this.#staysOutside = (this.bot.blockAt(eyes(this.bot))?.skyLight ?? 0) > 0;
+    this.#staysOutside = this.isOutside();
     try {
       await this.walk(new goalKinds.GoalNearXZ(x, z, near), seconds);
     } finally {

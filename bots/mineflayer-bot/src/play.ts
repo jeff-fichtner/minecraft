@@ -39,10 +39,14 @@ const TRIES_FOR_LOST = 3;
 const MOST_OLD_STEPS = 60;
 /** So many steps it digs from the last place it knows on the way there. */
 const DIGS_FOR_LOST = 16;
+/** So close it sees them, or they aren't there any more. */
+const PICKS_UP_FROM = 8;
 /** To fill the gaps in it. */
 const DIRT_FOR_THE_WAY = 12;
 /** What makes going back for them worth it. */
 const WORTH_FETCHING = ["stone_pickaxe", "iron_pickaxe", "diamond_pickaxe", "raw_iron", "iron_ingot", "diamond", "iron_chestplate", "bucket"];
+/** What it walks about for above ground. */
+const SURFACE_TASKS: Task[] = ["wood", "water", "flint"];
 const PREY_SIGHT = 48;
 /** So far it walks before it looks around again. */
 const LOOK_AHEAD = 48;
@@ -201,17 +205,33 @@ export class Player {
     const start = body.ways().nearest(body.feet());
     await body.byHand(async () => {
       await body.goTo((start && body.ways().towards(start, lost.at)?.at(-1)) ?? lost.at);
+      await this.#walkOverTo(lost.at);
       // It may have fallen on from the last place it walked in.
       for (let left = DIGS_FOR_LOST; left > 0 && body.feet().distanceTo(lost.at) > 2; left -= 1) {
         await this.#digOn(lost.at);
       }
     });
+    if (body.feet().distanceTo(lost.at) > PICKS_UP_FROM) {
+      throw new Setback("not where its things are");
+    }
     await wait(500);
     for (let left = 4; left > 0; left -= 1) {
       await body.pickUp(undefined, 10);
     }
     this.#known.lost = undefined;
     this.#note("has its things back", { carries: this.bot.inventory.items().map((item) => `${item.count} ${item.name}`).join(", ") });
+  }
+
+  /** Over land in legs, as far as the known ways don't lead there. */
+  async #walkOverTo(target: Vec3): Promise<void> {
+    const away = () => new Vec3(target.x - this.bot.entity.position.x, 0, target.z - this.bot.entity.position.z);
+    for (let left = Math.ceil(away().norm() / LOOK_AHEAD) + 2; left > 0 && away().norm() > LOOK_AHEAD / 2 && this.#body.isOutside(); left -= 1) {
+      const leg = away().scaled(Math.min(1, LOOK_AHEAD / away().norm())).plus(this.bot.entity.position);
+      await this.#body.walkToColumn(leg.x, leg.z, 8, 30);
+    }
+    if (this.#body.isOutside()) {
+      await this.#body.walkToColumn(target.x, target.z, 2, 20);
+    }
   }
 
   async #try(task: Exclude<Task, "done">): Promise<void> {
@@ -221,6 +241,10 @@ export class Player {
       await this.#body.eatIfNeeded();
       if (this.#known.lost !== undefined) {
         await this.#fetchLost();
+      } else if (this.#isOutAtNight(task)) {
+        this.#note("waits for the morning");
+        await this.#body.shelterUntil(() => this.bot.time.isDay);
+        this.#note("goes on in the morning");
       } else if (this.#wantsToHunt()) {
         await this.#findFood();
       } else {
@@ -293,6 +317,12 @@ export class Player {
     }
   }
 
+  /** Whether it would walk about above ground in the dark, with things on it that it would be a pity to lose. */
+  #isOutAtNight(task: Task): boolean {
+    return this.bot.game.dimension === "overworld" && !this.bot.time.isDay && this.#hasValuables && this.#body.isOutside() && !this.#body.isWet()
+      && (SURFACE_TASKS.includes(task) || this.#wantsToHunt());
+  }
+
   #meat(): number {
     return MEATS.reduce((sum, name) => sum + this.#body.carried(name), 0);
   }
@@ -300,7 +330,8 @@ export class Player {
   /** Whether food comes first: once it does, until there is enough of it or it took too long. */
   #wantsToHunt(): boolean {
     const now = Date.now();
-    if (this.bot.game.dimension !== "overworld" || now < this.#huntsAgainAt) {
+    // Its tools are made in a moment, and without them it would dig by hand on the way.
+    if (this.bot.game.dimension !== "overworld" || now < this.#huntsAgainAt || this.#task === "stone tools") {
       return false;
     }
     if (this.#huntsUntil === undefined && this.#body.isInNeedOfFood()) {

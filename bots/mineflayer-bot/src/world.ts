@@ -30,8 +30,29 @@ export function correctOres(registry: Registry): void {
   }
 }
 
+/** What the server says about the light in a column of blocks: half a byte for each block, in sections. */
+export interface Light {
+  skyLight: number[][];
+  blockLight: number[][];
+}
+
+/**
+ * The library reads the light in groups of eight bytes from the wrong end, so that each row of blocks gets the light of its
+ * mirror image. The bytes are turned round before it gets them.
+ */
+export function correctLight({ skyLight, blockLight }: Light): void {
+  for (const section of [...skyLight, ...blockLight]) {
+    for (let start = 0; start < section.length; start += 8) {
+      section.splice(start, 8, ...section.slice(start, start + 8).reverse());
+    }
+  }
+}
+
 export async function joinWorld(port: number): Promise<Bot> {
   const bot = createBot({ host: "127.0.0.1", port, username: NAME, auth: "offline", version: "26.1.2" });
+  for (const packet of ["map_chunk", "update_light"]) {
+    bot._client.prependListener(packet, correctLight);
+  }
   const problem = new Promise<never>((_, failed) => {
     bot.once("error", failed);
     bot.once("kicked", (why) => failed(new Error(`kicked: ${JSON.stringify(why)}`)));
