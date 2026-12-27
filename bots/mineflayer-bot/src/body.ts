@@ -86,9 +86,6 @@ const SHOOTERS = ["skeleton", "stray", "bogged", "parched", "pillager", "piglin"
 const LOOSE = ["gravel", "sand", "red_sand"];
 /** What gives dirt when it is dug by hand. */
 const EARTH = ["dirt", "grass_block", "podzol", "mycelium"];
-/** How far off a mob is met. With a shield the player goes up to those that shoot, too. */
-const NEAR = 6;
-const BOWSHOT = 14;
 /** Lava, and all that is under water. */
 const FLUIDS = ["water", "lava", "seagrass", "tall_seagrass", "kelp", "kelp_plant", "bubble_column"];
 
@@ -400,11 +397,7 @@ export class Body {
   #attacker(): Entity | null {
     const { bot } = this;
     return bot.nearestEntity((entity) => attacks(entity) && (this.#leftAlone.get(entity.id) ?? 0) < Date.now()
-      && entity.position.distanceTo(bot.entity.position) < (this.#hasShield() && SHOOTERS.includes(entity.name ?? "") ? BOWSHOT : NEAR) && seesEntity(bot, entity));
-  }
-
-  #hasShield(): boolean {
-    return this.bot.inventory.slots[ARMOUR_SLOTS["off-hand"]]?.name === "shield";
+      && entity.position.distanceTo(bot.entity.position) < 6 && seesEntity(bot, entity));
   }
 
   async #fight(): Promise<void> {
@@ -426,7 +419,7 @@ export class Body {
       await this.hold(weapon);
     }
     const rest = weapon === undefined ? HAND_REST : weapon === "stone_sword" ? SWORD_REST : PICKAXE_REST;
-    const hasShield = this.#hasShield();
+    const hasShield = bot.inventory.slots[ARMOUR_SLOTS["off-hand"]]?.name === "shield";
     /** Behind its shield a player is slow. */
     let isShielded = false;
     const start = Date.now();
