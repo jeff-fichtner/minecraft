@@ -67,6 +67,8 @@ const THINKS = 40;
 const THINKS_HARD = 1500;
 /** What the path planner takes for impassable. */
 const NO_WAY = 101;
+/** How much longer than it should take the player goes on digging a block. */
+const DIG_PATIENCE = 5000;
 /** They open when a block is placed against them, and stay where they are until they are done. */
 const WORKSTATIONS = ["crafting_table", "furnace"];
 /** What is cheap to leave behind in a hole. */
@@ -308,7 +310,7 @@ export class Body {
       // What lies above comes down after it.
       for (let calm = 0; calm < 10 && !this.#isDead;) {
         if (LOOSE.includes(this.block(head()).name)) {
-          await this.attempt("digging free", this.bot.dig(this.block(head()), true));
+          await this.attempt("digging free", this.#digInTime(this.block(head())));
           calm = 0;
         } else {
           await wait(TICK);
@@ -683,6 +685,20 @@ export class Body {
     }
   }
 
+  /** The library waits without end for a block that doesn't turn into air. */
+  async #digInTime(block: Block): Promise<void> {
+    const time = this.bot.digTime(block) + DIG_PATIENCE;
+    let clock: NodeJS.Timeout | undefined;
+    const late = new Promise<never>((_, failed) => {
+      clock = setTimeout(() => failed(new Error(`not through after ${time} ms`)), time);
+    });
+    try {
+      await Promise.race([this.bot.dig(block, true), late]);
+    } finally {
+      clearTimeout(clock);
+    }
+  }
+
   /** Digs a block, and says whether it got through before something attacked. */
   async #digUndisturbed(block: Block): Promise<boolean> {
     let isDisturbed = false;
@@ -693,7 +709,7 @@ export class Body {
       }
     }, 250);
     try {
-      await this.bot.dig(block, true);
+      await this.#digInTime(block);
       return true;
     } catch (error) {
       if (isDisturbed) {
@@ -835,6 +851,9 @@ export class Body {
     for (let left = 12; left > 0; left -= 1) {
       if (!this.isSolid(at) || this.isFluid(at)) {
         break;
+      }
+      if (this.block(at).name === "ice") {
+        throw new DeadEnd(`ice at ${at}`, { name: "ice", at });
       }
       await this.dig(at);
       await wait(LOOSE.includes(this.block(at.offset(0, 1, 0)).name) ? 600 : TICK);

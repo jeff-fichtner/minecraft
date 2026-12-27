@@ -225,12 +225,9 @@ export class Player {
   /** Over land in legs, as far as the known ways don't lead there. */
   async #walkOverTo(target: Vec3): Promise<void> {
     const away = () => new Vec3(target.x - this.bot.entity.position.x, 0, target.z - this.bot.entity.position.z);
-    for (let left = Math.ceil(away().norm() / LOOK_AHEAD) + 2; left > 0 && away().norm() > LOOK_AHEAD / 2 && this.#body.isOutside(); left -= 1) {
+    for (let left = Math.ceil(away().norm() / LOOK_AHEAD) + 2; left > 0 && away().norm() > PICKS_UP_FROM && this.#body.isOutside(); left -= 1) {
       const leg = away().scaled(Math.min(1, LOOK_AHEAD / away().norm())).plus(this.bot.entity.position);
-      await this.#body.walkToColumn(leg.x, leg.z, 8, 30);
-    }
-    if (this.#body.isOutside()) {
-      await this.#body.walkToColumn(target.x, target.z, 2, 20);
+      await this.#body.walkToColumn(leg.x, leg.z, 4, 30);
     }
   }
 
@@ -707,6 +704,10 @@ export class Player {
   /** Where every way on is blocked, goes back the way it came, far enough to see other ways. */
   async #getAway(): Promise<void> {
     const body = this.#body;
+    if (body.isOutside()) {
+      this.#known.blocked.length = 0;
+      return this.#explore();
+    }
     const here = body.feet();
     const way = body.ways().between(body.ways().nearest(here)!, this.#known.home!);
     this.#note("is shut in", { at: String(here), wayBack: way?.length });
