@@ -610,12 +610,13 @@ export class Player {
     if (names.includes("shield")) {
       await this.#planks(6);
     }
-    await body.withPlaced("crafting_table", async (table) => {
+    // In the rock, room for the table has to be made without the pickaxe that is still to come.
+    await body.byHand(() => body.withPlaced("crafting_table", async (table) => {
       for (const name of names) {
         await this.#craft(name, table);
         this.#note("made", { item: name });
       }
-    });
+    }));
     await body.wear();
   }
 
