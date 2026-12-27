@@ -30,3 +30,8 @@ test("shut in on all sides it goes under, or over", () => {
   assert.deepEqual(choose(0, ...RING, ...floor), { heading: 0, dy: 1 });
   assert.equal(choose(0, ...HEADINGS.map(({ x, z }): [number, number, number] => [x, 16, z])), undefined);
 });
+
+test("it goes up only where nothing is above its own head either", () => {
+  assert.deepEqual(choose(1), { heading: 0, dy: 1 });
+  assert.deepEqual(choose(1, [1, 18, 0]), { heading: 0, dy: -1 }, "lava beside the block above its head");
+});

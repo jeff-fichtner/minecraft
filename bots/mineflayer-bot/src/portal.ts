@@ -19,6 +19,8 @@ const MOULD_DISTANCE = 4;
 const FRAME_DISTANCE = 4;
 const HEIGHT = 3;
 const TRIES = 4;
+/** Steps it goes back when it comes upon lava on its way up to it. */
+const RUN_UP = 6;
 /** A portal takes a player who stands in it for 4 seconds. */
 const PORTAL_SECONDS = 12;
 const NETHER_GROUND = [...NETHER_ROCK, "crimson_nylium", "warped_nylium"];
@@ -35,6 +37,12 @@ function frameBlocks({ inside, along }: Frame): { from: Vec3; at: Vec3 }[] {
     ...side(inside, along.scaled(-1)),
     { from: inside, at: inside.offset(0, HEIGHT, 0) },
   ];
+}
+
+/** Along which of the four directions the player gets nearest to a place. */
+function ahead(from: Vec3, to: Vec3): Vec3 {
+  const { x, z } = to.minus(from);
+  return Math.abs(x) >= Math.abs(z) ? new Vec3(Math.sign(x) || 1, 0, 0) : new Vec3(0, 0, Math.sign(z));
 }
 
 /** Makes obsidian from lava and water, builds a portal of it, and goes to the Nether and back. */
@@ -134,11 +142,12 @@ export class Portal {
         return await this.#approach(at);
       } catch (error) {
         const fluid = error instanceof DeadEnd ? error.cause : undefined;
-        if (fluid?.name !== "lava" || fluid.at.y <= at.y) {
+        if (fluid?.name !== "lava" || (fluid.at.y <= at.y && body.feet().y > at.y)) {
           throw error;
         }
-        // The lava stands higher than what was seen of it.
-        at = fluid.at;
+        // The lava may stand higher than what was seen of it. From further off the player comes up beside it.
+        await this.#backOff(RUN_UP, ahead(body.feet(), at).scaled(-1));
+        at = fluid.at.y > at.y ? fluid.at : at;
       }
     }
     throw new DeadEnd(`the lava at ${at} goes up too far`);
@@ -148,15 +157,11 @@ export class Portal {
     const body = this.#body;
     const height = lava.y + 1;
     const wayTo = () => lava.minus(body.feet());
-    const ahead = () => {
-      const { x, z } = wayTo();
-      return Math.abs(x) >= Math.abs(z) ? new Vec3(Math.sign(x) || 1, 0, 0) : new Vec3(0, 0, Math.sign(z));
-    };
-    const back = ahead().scaled(-1);
+    const back = ahead(body.feet(), lava).scaled(-1);
     while (body.feet().y !== height) {
       const steps = Math.abs(body.feet().y - height);
       const isFar = Math.abs(wayTo().x) + Math.abs(wayTo().z) > steps + 2;
-      const side = isFar ? ahead() : back;
+      const side = isFar ? ahead(body.feet(), lava) : back;
       if (body.feet().y === height + 1) {
         const next = body.feet().plus(side);
         for (const at of [next.plus(UP), next, next.plus(DOWN)]) {
@@ -169,7 +174,7 @@ export class Portal {
       await body.tunnel(side.x, side.z, body.feet().y < height ? 1 : -1);
     }
     for (let left = 2 * LAVA_SIGHT; left > 0; left -= 1) {
-      const step = ahead();
+      const step = ahead(body.feet(), lava);
       const next = body.feet().plus(step);
       await body.open(next.plus(UP), true);
       await body.open(next, true);
@@ -181,12 +186,17 @@ export class Portal {
     throw new DeadEnd(`didn't get to the lava at ${lava}`);
   }
 
+  /** Goes back so many steps, and digs on that way where its tunnel is shorter. */
+  async #backOff(steps: number, side: Vec3): Promise<void> {
+    for (let gone = await this.#body.goBack(steps); gone < steps; gone += 1) {
+      await this.#body.tunnel(side.x, side.z, 0);
+    }
+  }
+
   async #digMould(rim: Rim): Promise<Mould> {
     const body = this.#body;
     const { x, z } = rim.ahead.scaled(-1);
-    for (let gone = await body.goBack(MOULD_DISTANCE); gone < MOULD_DISTANCE; gone += 1) {
-      await body.tunnel(x, z, 0);
-    }
+    await this.#backOff(MOULD_DISTANCE, new Vec3(x, 0, z));
     for (let left = TRIES; left > 0; left -= 1) {
       for (const side of [new Vec3(z, 0, x), new Vec3(-z, 0, -x)]) {
         const mould = { stand: body.feet(), side };

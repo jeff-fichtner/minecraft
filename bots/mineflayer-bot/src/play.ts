@@ -24,8 +24,9 @@ const DIAMOND_HEIGHT = -58;
 const LAVA_HEIGHT = -53;
 /** So many steps the player goes on before it looks for lava in the distance again. */
 const LOOKS_EVERY = 4;
-/** So far below the height it looks at the player climbs back up to it. */
+/** So far below the height it looks at the player climbs back up to it. From below the lakes it gets no lava. */
 const TOO_DEEP = 8;
+const TOO_DEEP_FOR_LAVA = 1;
 /** So many steps without water in the rock, and the player goes up to look for it in the open. */
 const DRY_STEPS = 40;
 const WATER_SIGHT = 48;
@@ -337,7 +338,7 @@ export class Player {
       case "water":
         return this.#fetchWater();
       case "obsidian":
-        return this.#portal.knowsLava ? this.#portal.makeObsidian() : this.#onward(LAVA_HEIGHT);
+        return this.#portal.knowsLava ? this.#portal.makeObsidian() : this.#onward(LAVA_HEIGHT, TOO_DEEP_FOR_LAVA);
       case "portal":
         return this.#portal.build();
       case "into the Nether":
@@ -708,10 +709,10 @@ export class Player {
   }
 
   /** One step of a staircase to a height, or of a tunnel there. */
-  async #onward(height: number): Promise<void> {
+  async #onward(height: number, tooDeep = TOO_DEEP): Promise<void> {
     const body = this.#body;
     const { y } = body.feet();
-    const wanted = y > height ? -1 : y < height - TOO_DEEP ? 1 : 0;
+    const wanted = y > height ? -1 : y < height - tooDeep ? 1 : 0;
     await body.lookOut();
     await body.tidy();
     this.#steps += 1;

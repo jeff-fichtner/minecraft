@@ -15,7 +15,9 @@ const isBeside = (place: Vec3, feet: Vec3) =>
 
 /** Whether the player gets along this way without coming upon anything it knows to be in the way. */
 function isFree(from: Vec3, { x, z }: Vec3, dy: number, blocked: Vec3[]): boolean {
-  return Array.from({ length: FORESIGHT }, (_, i) => from.offset(x * (i + 1), dy * (i + 1), z * (i + 1)))
+  // Going up it first opens what is above its head.
+  const head = dy === 1 ? [from.offset(0, 1, 0)] : [];
+  return [...head, ...Array.from({ length: FORESIGHT }, (_, i) => from.offset(x * (i + 1), dy * (i + 1), z * (i + 1)))]
     .every((feet) => !blocked.some((place) => isBeside(place, feet)));
 }
 
