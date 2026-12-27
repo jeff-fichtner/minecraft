@@ -49,11 +49,12 @@ and finds back by them to lava and water it saw, and to where it died: what it c
 unless it fell into lava.
 
 It fights what attacks it, at arm's length, with its shield up between the blows against arrows and creepers. It takes meat
-along when it sees animals near its first trees, and looks for more for up to five minutes before it first goes below ground,
-because without food it does not heal there. It cooks the meat with the iron, and eats and rests when it is hurt.
+along when it sees animals near its first trees, and looks for more for up to five minutes before it goes below ground, once
+in each life, because without food it does not heal there. It cooks the meat with the iron, and eats and rests when it is hurt.
 
 Above ground it walks in legs of 48 blocks to where it has not been, along the coast rather than out to sea, and not down into
-caves. At night, with anything on it that is worth keeping, it digs itself in and waits for the morning.
+caves. When it would look for wood, water or food up there at night with anything on it that is worth keeping, it digs itself in
+and waits for the morning.
 
 ## What it may know
 

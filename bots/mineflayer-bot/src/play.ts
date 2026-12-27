@@ -2,7 +2,7 @@ import { setTimeout as wait } from "node:timers/promises";
 import { Vec3 } from "vec3";
 import { Body, DeadEnd, HEADINGS, MEATS, Over, REACH, Setback, type Note, WEAK } from "./body.ts";
 import { chooseCourse } from "./course.ts";
-import type { Memory } from "./memory.ts";
+import type { Lost, Memory } from "./memory.ts";
 import {
   canSaw, DIAMONDS, gearToMake, hasNetherRock, ironWanted, LOGS, missingGear, nextTask, OBSIDIAN, ORES, PLANKS, STONE_FOR_THE_TOOLS, stoneIn, stoneTools, type Task,
 } from "./needs.ts";
@@ -50,6 +50,8 @@ const SURFACE_TASKS: Task[] = ["wood", "water", "flint"];
 const PREY_SIGHT = 48;
 /** So far it walks before it looks around again. */
 const LOOK_AHEAD = 48;
+/** So far from its own ways it hasn't seen everything yet. */
+const NEW_GROUND = 16;
 const PREY = ["cow", "pig", "sheep", "chicken", "rabbit"];
 /** Meat for the whole trip, and enough to go on when it had to look for some. */
 const MEAT_ENOUGH = 8;
@@ -196,6 +198,21 @@ export class Player {
       return;
     }
     this.#note("goes for its things", { at: String(lost.at) });
+    const away = () => body.feet().distanceTo(lost.at);
+    const before = away();
+    try {
+      await this.#goToLost(lost);
+    } catch (error) {
+      if (!body.hasDied && lost.dimension === this.bot.game.dimension && away() < before - LOOK_AHEAD / 2) {
+        // It got nearer, so this one doesn't count.
+        lost.tries -= 1;
+      }
+      throw error;
+    }
+  }
+
+  async #goToLost(lost: Lost): Promise<void> {
+    const body = this.#body;
     if (lost.dimension !== this.bot.game.dimension) {
       return lost.dimension === "the_nether" ? this.#portal.enter() : this.#portal.leave();
     }
@@ -206,7 +223,7 @@ export class Player {
       const entrance = body.ways().entranceTo(lost.at, body.feet())!;
       if (entrance.distanceTo(body.feet()) > 1) {
         await this.#walkOverTo(entrance);
-        await body.walkNear(entrance, 1, 20);
+        await body.walkNear(entrance, 0, 20);
       }
       await body.goTo(body.ways().nearest(lost.at)!);
       // It may have fallen on from the last place it walked in.
@@ -244,6 +261,9 @@ export class Player {
       } else if (this.#isOutAtNight(task)) {
         this.#note("waits for the morning");
         await this.#body.shelterUntil(() => this.bot.time.isDay);
+        // The night doesn't count as time spent looking for food.
+        this.#huntsUntil = undefined;
+        this.#huntsAgainAt = 0;
         this.#note("goes on in the morning");
       } else if (this.#wantsToHunt()) {
         await this.#findFood();
@@ -446,23 +466,24 @@ export class Player {
     this.#heading = (this.#heading + 1) % HEADINGS.length;
   }
 
-  /** Along the coast instead of out to sea. With water all around it keeps going straight on. */
+  /** Along the coast instead of out to sea. Where it has been on all the land there is, it goes straight on. */
   #turnFromTheSea(): void {
     const isLand = (turn: number) => !this.#body.isSeaAhead(HEADINGS[(this.#heading + turn) % HEADINGS.length]!, LOOK_AHEAD);
-    if (!isLand(0) && [1, 2, 3].some(isLand)) {
-      this.#turnToNewGround(isLand);
+    const isNewLand = (turn: number) => isLand(turn) && this.#newness(turn) > NEW_GROUND;
+    if (!isLand(0) && [1, 2, 3].some(isNewLand)) {
+      this.#turnToNewGround(isNewLand);
     }
+  }
+
+  /** How far from all its ways it would come if it turned so often. */
+  #newness(turn: number): number {
+    const there = this.#body.feet().plus(HEADINGS[(this.#heading + turn) % HEADINGS.length]!.scaled(LOOK_AHEAD));
+    return this.#body.ways().nearest(there)?.distanceTo(there) ?? 0;
   }
 
   /** Turns to where it hasn't been yet: to the side, or back, whichever leads furthest from its own ways. */
   #turnToNewGround(isGood = (_turn: number) => true): void {
-    const here = this.#body.feet();
-    const ways = this.#body.ways();
-    const newness = (turn: number) => {
-      const there = here.plus(HEADINGS[(this.#heading + turn) % HEADINGS.length]!.scaled(LOOK_AHEAD));
-      return ways.nearest(there)?.distanceTo(there) ?? 0;
-    };
-    const turn = [1, 3, 2].filter(isGood).toSorted((one, other) => newness(other) - newness(one))[0]!;
+    const turn = [1, 3, 2].filter(isGood).toSorted((one, other) => this.#newness(other) - this.#newness(one))[0]!;
     this.#heading = (this.#heading + turn) % HEADINGS.length;
   }
 

@@ -31,6 +31,13 @@ export interface Frame {
   along: Vec3;
 }
 
+/** Where it died with things worth going back for, and how often it has set out for them. */
+export interface Lost {
+  at: Vec3;
+  dimension: string;
+  tries: number;
+}
+
 /** What the player remembers of its world. It outlasts leaving the world and loading it again. */
 export class Memory {
   /** The ways it has gone in each dimension. */
@@ -53,5 +60,5 @@ export class Memory {
   /** The portal block the player came out of in the Nether. */
   gate: Vec3 | undefined;
   /** Where its things lie after a death, and how often it tried to get there. */
-  lost: { at: Vec3; dimension: string; tries: number } | undefined;
+  lost: Lost | undefined;
 }

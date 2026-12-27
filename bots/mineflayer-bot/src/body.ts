@@ -119,7 +119,7 @@ export class Body {
   #death: { at: Vec3; dimension: string; isBurnt: boolean } | undefined;
   #digsByHand = false;
   #staysOutside = false;
-  /** While it frees itself or picks up dirt to build with, it does nothing else. */
+  /** While it frees itself or picks up dirt to build with, it does nothing else but fight. */
   #isBusy = false;
   /** Its health when it last looked out. */
   #healthBefore = 0;
@@ -288,11 +288,13 @@ export class Body {
       await this.comeBack();
       throw new Setback("died");
     }
+    if (!this.#isBusy) {
+      await this.#digFree();
+    }
+    await this.#fight();
     if (this.#isBusy) {
       return;
     }
-    await this.#digFree();
-    await this.#fight();
     await this.#takeCover();
     if (this.#trail.length > 0 && this.isWet()) {
       this.note("gets out of the water");
@@ -303,17 +305,24 @@ export class Body {
     }
   }
 
-  /** Whoever is buried by gravel or sand digs out what is around their head. */
+  /** Whoever is buried by gravel or sand gets out from under it, or digs out what is around their head. */
   async #digFree(): Promise<void> {
     const head = () => this.feet().offset(0, 1, 0);
-    if (!LOOSE.includes(this.block(head()).name)) {
+    // In a dimension just entered the blocks may not be there yet.
+    const isBuried = () => LOOSE.includes(this.bot.blockAt(head())?.name ?? "");
+    if (!isBuried()) {
       return;
     }
+    const from = this.feet();
     this.note("digs itself free", { from: this.block(head()).name });
     await this.#whileBusy(async () => {
+      const back = this.#trail.pop();
+      if (back !== undefined) {
+        await this.#getOutTo(back);
+      }
       // What lies above comes down after it.
       for (let calm = 0; calm < 10 && !this.#isDead;) {
-        if (LOOSE.includes(this.block(head()).name)) {
+        if (isBuried()) {
           await this.attempt("digging free", this.#digInTime(this.block(head())));
           calm = 0;
         } else {
@@ -323,6 +332,20 @@ export class Body {
       }
     });
     this.#healthBefore = this.bot.health;
+    if (!this.feet().equals(from)) {
+      throw new Setback("got out from under what fell on it");
+    }
+  }
+
+  /** Out of the block it is in, to a side where there is room. */
+  async #getOutTo(side: Vec3): Promise<void> {
+    const { bot } = this;
+    await bot.lookAt(side.offset(0.5, 1.62, 0.5), true);
+    bot.setControlState("forward", true);
+    for (let left = 10; left > 0 && !this.feet().equals(side); left -= 1) {
+      await wait(TICK);
+    }
+    bot.clearControlStates();
   }
 
   async #whileBusy(doing: () => Promise<void>): Promise<void> {
@@ -348,9 +371,6 @@ export class Body {
         await this.dig(earth);
         await wait(300);
         await this.pickUp(["dirt"], 4);
-      }
-      if (!this.feet().equals(from)) {
-        await this.walkNear(from, 0, 5);
       }
     }));
   }
@@ -394,8 +414,21 @@ export class Body {
 
   /** Closes the step of its tunnel beside it. */
   async #close(step: Vec3): Promise<void> {
-    for (const at of [step, step.offset(0, 1, 0)]) {
+    // Against the lower one, once it is there, nothing can be placed from below.
+    for (const at of [step.offset(0, 1, 0), step]) {
       if (!this.isSolid(at) && !at.equals(this.feet().offset(0, 1, 0))) {
+        await this.fill(at);
+      }
+    }
+  }
+
+  /** Closes every way to where it stands. */
+  async #closeIn(): Promise<void> {
+    const feet = this.feet();
+    const head = feet.offset(0, 1, 0);
+    // From the top down, for against what is placed lower nothing can be placed from below.
+    for (const at of [...neighbours(head), ...neighbours(feet)]) {
+      if (!at.equals(feet) && !at.equals(head) && !this.isSolid(at)) {
         await this.fill(at);
       }
     }
@@ -407,15 +440,14 @@ export class Body {
       await this.tunnelToOneOf(HEADINGS, -1);
     }
     const out = this.#trail.slice(-COVER).reverse();
-    if (out[0] !== undefined) {
-      await this.#close(out[0]);
-    }
+    await this.#closeIn();
     while (!isOver()) {
       await this.lookOut();
       await this.eatIfNeeded();
       await wait(1000);
     }
     for (const step of out) {
+      await this.open(this.feet().offset(0, 2, 0));
       await this.open(step.offset(0, 1, 0));
       await this.open(step);
       await this.stepTo(step, true);
@@ -808,7 +840,11 @@ export class Body {
 
   async fill(at: Vec3): Promise<void> {
     if (!this.#isBusy && !this.canBuild()) {
+      const from = this.feet();
       await this.collectDirt(4);
+      if (!this.feet().equals(from)) {
+        await this.walkNear(from, 0, 5);
+      }
     }
     await this.place(at, FILLERS);
   }
@@ -1101,13 +1137,8 @@ export class Body {
   /** Walls itself in and waits until it is well again. */
   async rest(): Promise<void> {
     const { bot } = this;
-    const feet = this.feet();
     this.note("rests", { health: bot.health, food: bot.food });
-    for (const at of [...neighbours(feet), ...neighbours(feet.offset(0, 1, 0))]) {
-      if (!at.equals(feet) && !at.equals(feet.offset(0, 1, 0)) && !this.isSolid(at)) {
-        await this.fill(at);
-      }
-    }
+    await this.#closeIn();
     for (let left = 90; left > 0 && bot.health < 18 && bot.food >= FULL_ENOUGH; left -= 1) {
       await wait(1000);
       await this.lookOut();
