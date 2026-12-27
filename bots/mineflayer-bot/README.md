@@ -49,7 +49,11 @@ and finds back by them to lava and water it saw, and to where it died: what it c
 unless it fell into lava.
 
 It fights what attacks it, at arm's length, with its shield up between the blows against arrows and creepers. It takes meat
-along when it sees animals near its first trees, cooks it with the iron, and eats and rests when it is hurt.
+along when it sees animals near its first trees, and looks for more for up to five minutes before it first goes below ground,
+because without food it does not heal there. It cooks the meat with the iron, and eats and rests when it is hurt.
+
+Above ground it walks in legs of 48 blocks to where it has not been, along the coast rather than out to sea, and not down into
+caves. At night, with anything on it that is worth keeping, it digs itself in and waits for the morning.
 
 ## What it may know
 
@@ -62,6 +66,7 @@ about all the blocks nearby, those inside the rock too, so:
 - **It places a block only against a side its crosshair gets to**, and leans over an edge for that.
 - **It doesn't plan through rock.** The path planner knows the ground around the player, seen or not, but digs through nothing
   but leaves and places nothing. Tunnels go straight on, or to ore it has seen.
+- **It knows where the sea is up to 48 blocks ahead**, from the same ground, hidden behind a hill or not.
 - **It stops before water, lava or a drop that is behind the block it just opened**, as a player who looks into the hole does.
 - **Lava it dips up is lava it sees**, or lies under lava that flows, where it dips on the off chance as a player would.
 - **It has been to the Nether and back when the server finds it** in the overworld again, with a piece of the Nether's rock or
@@ -81,7 +86,8 @@ about all the blocks nearby, those inside the rock too, so:
 
 ## Checks
 
-`npm run check` checks the types and runs the tests that start no server: of what is next, what can be seen, and the ways.
+`npm run check` checks the types and runs the tests that start no server: of what is next, what can be seen, the ways, and
+what is put right in the library's data.
 
 `npm run test:game` lets the player play the late steps in new worlds, with its gear given to it: from lava and water to the Nether
-and back, and back down for its things after a death. It takes about ten minutes and the memory of one server.
+and back, and back down for its things after a death. It takes about five minutes and the memory of one server.
