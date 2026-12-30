@@ -6,6 +6,7 @@ import { readDifficulty } from "../../src/views/settings.ts";
 import { compounds, flag, numberOf, type CompoundTag } from "../../src/world/nbt.ts";
 import { World } from "../../src/world/world.ts";
 import { configFor, editCopy, gameData, makeFolder, visit, VISITOR } from "./proof.ts";
+import { worldListShows } from "./server.ts";
 import { visitorId } from "./visitor.ts";
 
 const PLAYER = visitorId(VISITOR);
@@ -36,7 +37,6 @@ test("each edit is what the game reads in the copy", async (t) => {
     }
   });
   const base = first.world;
-  // A server takes the difficulty from its own settings when it starts, so it can't show the copy's. It does show the form.
   assert.equal(readDifficulty(await World.open(base, gameData())), "normal");
   const config = configFor(folder, base.slice(0, -"/world".length));
 
@@ -76,6 +76,7 @@ test("each edit is what the game reads in the copy", async (t) => {
   ]);
   t.diagnostic(`${edited.changes.length} values, ${edited.chunksChanged} chunks, ${edited.filesChanged.length} files changed`);
 
+  assert.equal(worldListShows(folder, edited.copy), "Edited | hard");
   const last = await visit(folder, edited.copy, undefined, async (say, server) => {
     await assert.rejects(World.open(server.world, gameData()), /has world open/);
     const expect = async (command: string, said: RegExp) => assert.match(await say(command), said, command);
@@ -124,4 +125,18 @@ test("each edit is what the game reads in the copy", async (t) => {
   }
   const untouched = await openWorld(config, gameData(), base);
   assert.equal(await blockLight(untouched, 32, FLOOR + 1, 40), 14, "the old lamp still shines in the world itself");
+
+  const inNether = await editCopy(config, base, "In the Nether", [
+    { edit: "weather", weather: "clear", ticks: 50000 },
+    { edit: "difficulty", difficulty: "peaceful" },
+    { edit: "player_place", player: PLAYER, dimension: "minecraft:the_nether", x: 8.5, y: 100, z: 8.5 },
+    { edit: "blocks", dimension: "minecraft:overworld", from: { x: 0, y: FLOOR - 1, z: 0 }, to: { x: 15, y: FLOOR - 1, z: 15 }, block: "water" },
+  ]);
+  assert.equal(worldListShows(folder, inNether.copy), "In the Nether | peaceful");
+  await visit(folder, inNether.copy, undefined, async (say) => {
+    assert.match(await say(`data get entity ${VISITOR} Dimension`), /minecraft:the_nether/);
+    assert.match(await say(`data get entity ${VISITOR} Pos`), /\[8\.5d, [\d.]+d, 8\.5d\]/);
+    assert.match(await say("execute if predicate {type:\"minecraft:weather_check\",raining:false,thundering:false}"), /Test passed/);
+    assert.match(await say(`fill 0 ${FLOOR - 1} 0 15 ${FLOOR - 1} 15 stone replace water`), /filled 256 block/);
+  });
 });

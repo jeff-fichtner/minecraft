@@ -4,6 +4,7 @@ server/*
 !server/start.ps1
 !server/server.properties
 !server/eula.txt.example
+!server/game-server.mts
 !server/.gitkeep
 
 # Node
